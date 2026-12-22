@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Backup Migrator</title>
+</head>
+<body>
+    <div id="BackupMigratorPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-select,emby-checkbox">
+        <div data-role="content">
+            <div class="content-primary">
+                <h2 class="sectionTitle">Backup Migrator</h2>
+                <p>
+                    Creates a full system backup and turns it into one for new paths: every stored path is rewritten,
+                    item IDs derived from paths are recomputed, and metadata folders named after them are renamed.
+                    The original backup is kept.
+                </p>
+                <p>
+                    Change the <strong>new path</strong> of every folder that moves; rows left unchanged stay as they are.
+                    To move to another machine, enter the paths as that machine sees them, then download the result and
+                    restore it there (start the new server once first; a server that never started cannot restore). To stay on this server (for example after moving media to another disk), enter
+                    paths that exist here and use <em>Restore into this server</em>.
+                </p>
+
+                <h3 class="sectionTitle">Path mappings</h3>
+                <div id="bmRows"></div>
+                <button is="emby-button" type="button" id="bmAddRow" class="raised button-alt">
+                    <span>Add mapping</span>
+                </button>
+
+                <div class="selectContainer" style="margin-top: 1.5em;">
+                    <label class="selectLabel" for="bmSeparator">Path style on the target</label>
+                    <select is="emby-select" id="bmSeparator" class="emby-select-withcolor emby-select">
+                        <option value="/">Linux, Docker, macOS (/)</option>
+                        <option value="\">Windows (\)</option>
+                    </select>
+                </div>
+
+                <div class="checkboxContainer">
+                    <label><input is="emby-checkbox" type="checkbox" id="bmResetEncoding" checked><span>Reset transcoding settings (recommended when moving to another machine)</span></label>
+                </div>
+                <div class="checkboxContainer">
+                    <label><input is="emby-checkbox" type="checkbox" id="bmResetNetwork"><span>Reset network settings (port, bind addresses, HTTPS certificate, known proxies)</span></label>
+                </div>
+                <div class="checkboxContainer">
+                    <label><input is="emby-checkbox" type="checkbox" id="bmMetadata" checked><span>Include metadata (images, NFO files)</span></label>
+                </div>
+                <div class="checkboxContainer">
+                    <label><input is="emby-checkbox" type="checkbox" id="bmSubtitles" checked><span>Include subtitles</span></label>
+                </div>
+                <div class="checkboxContainer">
+                    <label><input is="emby-checkbox" type="checkbox" id="bmTrickplay" checked><span>Include trickplay images</span></label>
+                </div>
+
+                <button is="emby-button" type="button" id="bmStart" class="raised button-submit block">
+                    <span>Create backup and migrate</span>
+                </button>
+
+                <div id="bmStatusSection" style="display: none; margin-top: 2em;">
+                    <h3 class="sectionTitle">Progress: <span id="bmState"></span></h3>
+                    <pre id="bmLog" style="max-height: 24em; overflow: auto; white-space: pre-wrap;"></pre>
+                    <div id="bmResult" style="display: none;">
+                        <p>Migrated backup: <strong id="bmOutputFile"></strong> (also listed under Dashboard → Backups).</p>
+                        <a is="emby-linkbutton" id="bmDownload" class="raised button-alt block emby-button" href="#">
+                            <span>Download migrated backup</span>
+                        </a>
+                        <button is="emby-button" type="button" id="bmRestore" class="raised block">
+                            <span>Restore into this server</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <script type="text/javascript">
+            (function () {
+                const page = document.querySelector('#BackupMigratorPage');
+                const rows = page.querySelector('#bmRows');
+                let logIndex = 0;
+                let pollTimer = null;
+
+                function addRow(from, to) {
+                    const row = document.createElement('div');
+                    row.className = 'bmRow';
+                    row.style.cssText = 'display:flex;gap:1em;align-items:flex-end;margin-bottom:0.5em;';
+                    row.innerHTML =
+                        '<div class="inputContainer" style="flex:1;margin:0;"><label class="inputLabel">Current path</label><input is="emby-input" type="text" class="bmFrom"></div>' +
+                        '<div class="inputContainer" style="flex:1;margin:0;"><label class="inputLabel">New path</label><input is="emby-input" type="text" class="bmTo"></div>' +
+                        '<button is="emby-button" type="button" class="paper-icon-button-light bmRemove" title="Remove"><span class="material-icons delete" aria-hidden="true"></span></button>';
+                    row.querySelector('.bmFrom').value = from || '';
+                    row.querySelector('.bmTo').value = to || '';
+                    row.querySelector('.bmRemove').addEventListener('click', () => row.remove());
+                    rows.appendChild(row);
+                }
+
+                function readMappings() {
+                    return Array.from(rows.querySelectorAll('.bmRow'))
+                        .map(r => ({ from: r.querySelector('.bmFrom').value.trim(), to: r.querySelector('.bmTo').value.trim() }))
+                        .filter(m => m.from || m.to);
+                }
+
+                async function loadSuggestions() {
+                    const s = await ApiClient.getJSON(ApiClient.getUrl('BackupMigrator/Suggestions'));
+                    rows.innerHTML = '';
+                    if (s.SavedMappings.length) {
+                        s.SavedMappings.forEach(m => addRow(m.From, m.To));
+                    } else {
+                        // Every row starts mapped onto itself; the user edits what moves.
+                        addRow(s.ProgramDataPath, s.ProgramDataPath);
+                        const seen = new Set();
+                        s.Libraries.forEach(l => {
+                            if (!seen.has(l.Path)) {
+                                seen.add(l.Path);
+                                addRow(l.Path, l.Path);
+                            }
+                        });
+                    }
+                    page.querySelector('#bmSeparator').value = s.TargetPathSeparator || '/';
+                }
+
+                function showStatus(status) {
+                    page.querySelector('#bmStatusSection').style.display = status.State === 'Idle' ? 'none' : '';
+                    page.querySelector('#bmState').textContent = status.State;
+                    const log = page.querySelector('#bmLog');
+                    if (status.Log.length) {
+                        log.textContent += status.Log.join('\n') + '\n';
+                        log.scrollTop = log.scrollHeight;
+                    }
+                    logIndex = status.NextIndex;
+
+                    const done = status.State === 'Succeeded' && status.OutputFile;
+                    page.querySelector('#bmResult').style.display = done ? '' : 'none';
+                    if (done) {
+                        page.querySelector('#bmOutputFile').textContent = status.OutputFile;
+                        page.querySelector('#bmDownload').href =
+                            // A plain link cannot send the auth header; "api_key" only works
+                            // with legacy authorization enabled, "ApiKey" always does.
+                            ApiClient.getUrl('BackupMigrator/Download', { ApiKey: ApiClient.accessToken() });
+                    }
+                    page.querySelector('#bmStart').disabled = status.State === 'Running';
+                }
+
+                async function poll() {
+                    try {
+                        const status = await ApiClient.getJSON(ApiClient.getUrl('BackupMigrator/Status', { since: logIndex }));
+                        showStatus(status);
+                        if (status.State !== 'Running') {
+                            stopPolling();
+                        }
+                    } catch (e) {
+                        // The server may be restarting; keep trying.
+                    }
+                }
+
+                function startPolling() {
+                    stopPolling();
+                    pollTimer = setInterval(poll, 2000);
+                }
+
+                function stopPolling() {
+                    if (pollTimer) {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                    }
+                }
+
+                async function start() {
+                    const body = {
+                        Mappings: readMappings().map(m => ({ From: m.from, To: m.to })),
+                        TargetPathSeparator: page.querySelector('#bmSeparator').value,
+                        ResetEncodingSettings: page.querySelector('#bmResetEncoding').checked,
+                        ResetNetworkSettings: page.querySelector('#bmResetNetwork').checked,
+                        IncludeMetadata: page.querySelector('#bmMetadata').checked,
+                        IncludeSubtitles: page.querySelector('#bmSubtitles').checked,
+                        IncludeTrickplay: page.querySelector('#bmTrickplay').checked
+                    };
+                    try {
+                        await ApiClient.ajax({
+                            type: 'POST',
+                            url: ApiClient.getUrl('BackupMigrator/Start'),
+                            data: JSON.stringify(body),
+                            contentType: 'application/json'
+                        });
+                    } catch (e) {
+                        const text = e && e.text ? await e.text() : 'The migration could not be started.';
+                        Dashboard.alert(text);
+                        return;
+                    }
+                    page.querySelector('#bmLog').textContent = '';
+                    logIndex = 0;
+                    await poll();
+                    startPolling();
+                }
+
+                // Dashboard.confirm takes a callback in current web clients and
+                // returned a promise in older ones; support both.
+                function confirmAsync(message, title) {
+                    return new Promise(resolve => {
+                        const result = Dashboard.confirm(message, title, ok => resolve(ok !== false));
+                        if (result && typeof result.then === 'function') {
+                            result.then(() => resolve(true), () => resolve(false));
+                        }
+                    });
+                }
+
+                async function restore() {
+                    const ok = await confirmAsync(
+                        'This replaces the database and settings of this server with the migrated backup and restarts it. The original backup stays in the backup folder. Continue?',
+                        'Restore into this server');
+                    if (!ok) {
+                        return;
+                    }
+
+                    try {
+                        await ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('BackupMigrator/Restore') });
+                        Dashboard.alert('The server is restarting to restore the migrated backup.');
+                    } catch (e) {
+                        Dashboard.alert(e && e.text ? await e.text() : 'The restore could not be started.');
+                    }
+                }
+
+                page.querySelector('#bmAddRow').addEventListener('click', () => addRow('', ''));
+                page.querySelector('#bmStart').addEventListener('click', start);
+                page.querySelector('#bmRestore').addEventListener('click', restore);
+
+                page.addEventListener('pageshow', async () => {
+                    Dashboard.showLoadingMsg();
+                    try {
+                        await loadSuggestions();
+                        page.querySelector('#bmLog').textContent = '';
+                        logIndex = 0;
+                        await poll();
+                        if (page.querySelector('#bmState').textContent === 'Running') {
+                            startPolling();
+                        }
+                    } finally {
+                        Dashboard.hideLoadingMsg();
+                    }
+                });
+                page.addEventListener('pagehide', stopPolling);
+            })();
+        </script>
+    </div>
+</body>
+</html>

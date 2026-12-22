@@ -1,0 +1,17 @@
+---
+name: "Backup Migrator"
+guid: "3c1d85ae-c868-43ec-b655-817ffa440cf7"
+version: "0.1.0.0"
+targetAbi: "12.4.0.0"
+framework: "net10.0"
+overview: "Move a Jellyfin server to new media or data paths"
+description: >
+  Creates a full system backup, rewrites every stored path and the item IDs
+  derived from them, and produces a migrated backup that can be restored on
+  another machine or into this server.
+category: "General"
+owner: "intro-skipper"
+artifacts:
+  - "Jellyfin.Plugin.BackupMigrator.dll"
+changelog: >
+  Initial version.
