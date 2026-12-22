@@ -70,7 +70,19 @@ directory) has a mapping of its own.
 4. Then either
    - **Download migrated backup**, start the new Jellyfin once (a restore into a
      server that never started fails: its database has no tables yet), stop it
-     and run it with `--restore-archive /path/to/…-migrated.zip`, or
+     and run it with `--restore-archive /path/to/…-migrated.zip`. The
+     linuxserver.io image takes no Jellyfin options: finish the setup wizard
+     there, copy the file into the backup folder and restore it under
+     Dashboard → Backups. A new server has no backup folder yet, so create it
+     first (`jellyfin` is the container's name here):
+
+     ```
+     docker exec jellyfin mkdir -p /config/data/data/backups
+     docker cp …-migrated.zip jellyfin:/config/data/data/backups/
+     docker exec jellyfin chown -R abc:abc /config/data/data/backups
+     ```
+
+     Or
    - **Restore into this server**: Jellyfin restores the migrated backup and
      restarts. Only use this with paths that exist on this machine.
 
@@ -84,6 +96,9 @@ dotnet test
 Only `Jellyfin.Plugin.BackupMigrator.dll` is shipped; Jellyfin provides the rest.
 `build.yaml` is the manifest for packaging with jprm. The plugin targets
 Jellyfin 12.4 (`net10.0`); other major versions need their own build.
+
+[TESTING.md](TESTING.md) lists the tests on a real Jellyfin server, and what has not
+been tested.
 
 ## API
 
