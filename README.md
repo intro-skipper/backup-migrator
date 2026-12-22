@@ -4,6 +4,12 @@ Moves a running Jellyfin server to new media or data paths. The plugin creates a
 full system backup, rewrites it for the new paths and leaves you a migrated
 backup to restore — on another machine, or into this server.
 
+> [!WARNING]
+> **Use this plugin at your own risk.** It rewrites your server's database and
+> settings, and restoring a migrated backup replaces the ones in use. Keep the
+> original, unmigrated backup, and a copy of it outside this server, until you
+> have checked that everything works after the move.
+
 ## What it changes
 
 - Every stored path (database export, XML and JSON files in `config`, library `options.xml`
@@ -95,3 +101,8 @@ response, a JSON object.
 | GET | `/BackupMigrator/Status?since=n&runId=id` | State and log lines from index `n`. Pass the last `NextIndex` and `RunId`; when another run has started, the whole log is returned |
 | GET | `/BackupMigrator/Download` | The migrated backup |
 | POST | `/BackupMigrator/Restore` | Restore the migrated backup here and restart |
+
+## License
+
+[GNU General Public License, version 3](LICENSE). The plugin comes without any
+warranty; see sections 15 and 16 of the license.
