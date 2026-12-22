@@ -15,16 +15,15 @@ public sealed class MigrationSettings
     public string TargetPathSeparator { get; init; } = "/";
 
     /// <summary>
-    /// Gets a value indicating whether config/encoding.xml is dropped. It holds
-    /// machine-specific ffmpeg and hardware acceleration settings; Jellyfin
-    /// recreates it with defaults.
+    /// Gets a value indicating whether config/encoding.xml is reset. It holds
+    /// machine-specific ffmpeg and hardware acceleration settings.
     /// </summary>
     public bool ResetEncodingSettings { get; init; } = true;
 
     /// <summary>
-    /// Gets a value indicating whether config/network.xml is dropped. It holds
+    /// Gets a value indicating whether config/network.xml is reset. It holds
     /// ports, bind addresses, known proxies and the HTTPS certificate path, which
-    /// rarely fit another machine; Jellyfin recreates it with defaults.
+    /// rarely fit another machine.
     /// </summary>
     public bool ResetNetworkSettings { get; init; }
 
@@ -176,12 +175,12 @@ internal sealed class MigrationEngine
 
         if (_settings.ResetEncodingSettings)
         {
-            RemoveConfig(workDir, "encoding.xml");
+            ResetConfig(workDir, "encoding.xml", "EncodingOptions");
         }
 
         if (_settings.ResetNetworkSettings)
         {
-            RemoveConfig(workDir, "network.xml");
+            ResetConfig(workDir, "network.xml", "NetworkConfiguration");
         }
 
         _log.Info("Step 2: computing item IDs");
@@ -368,14 +367,15 @@ internal sealed class MigrationEngine
     private bool IsOff(string workDir, string name)
         => string.Equals(ReadSystemSetting(workDir, name), "false", StringComparison.OrdinalIgnoreCase);
 
-    private void RemoveConfig(string workDir, string name)
+    // Jellyfin's restore never deletes files, so leaving the file out would keep
+    // the settings of the server that is restored into. Jellyfin uses the default
+    // for every setting missing from the file.
+    private void ResetConfig(string workDir, string name, string rootElement)
     {
-        var file = Path.Combine(workDir, "config", name);
-        if (File.Exists(file))
-        {
-            File.Delete(file);
-            _log.Info($"Removed {name} (machine-specific; Jellyfin recreates it with defaults).");
-        }
+        var dir = Path.Combine(workDir, "config");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, name), $"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<{rootElement} />\n");
+        _log.Info($"Reset {name} to Jellyfin's defaults.");
     }
 
     private void OnUnmatchedPath(string path)

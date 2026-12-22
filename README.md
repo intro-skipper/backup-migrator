@@ -17,9 +17,9 @@ backup to restore — on another machine, or into this server.
 - Keys that contain such an ID, such as the watch data keys of episodes.
 - Metadata files and folders named after a changed ID. Renames go through a
   temporary name first, so swapping two libraries' paths is safe.
-- Optionally drops `config/encoding.xml` (machine-specific transcoding settings)
+- Optionally resets `config/encoding.xml` (machine-specific transcoding settings)
   and `config/network.xml` (port, bind addresses, HTTPS certificate, proxies).
-  Jellyfin recreates both with defaults.
+  Restoring then replaces the target's own settings with Jellyfin's defaults.
 
 `%AppDataPath%` and `%MetadataPath%` paths are resolved by Jellyfin itself and
 stay as they are, unless a folder inside them (such as a library in the data

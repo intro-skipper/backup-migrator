@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Jellyfin.Plugin.BackupMigrator.Migration;
 using Xunit;
 using static Jellyfin.Plugin.BackupMigrator.Tests.ItemIdsTests;
@@ -32,7 +33,8 @@ public class MigrationEngineTests
                 + "{\"Id\":\"" + GuidMovieWin + "\",\"Type\":\"" + TypeMovie + "\",\"Path\":" + Json(@"D:\Media\Movies\Up (2009)\Up.mkv")
                 + ",\"RunTimeTicks\":638000000000000001}]",
             ["Root/default/Movies/Movies.mblink"] = @"D:\Media\Movies",
-            ["Config/encoding.xml"] = "<EncodingOptions />",
+            ["Config/encoding.xml"] = "<EncodingOptions><EncodingThreadCount>3</EncodingThreadCount></EncodingOptions>",
+            ["Config/network.xml"] = "<NetworkConfiguration><InternalHttpPort>1234</InternalHttpPort></NetworkConfiguration>",
             [$"Data/metadata/library/{oldN[..2]}/{oldN}/movie.nfo"] = "<movie><path>D:\\Media\\Movies\\Up (2009)\\Up.mkv</path></movie>",
             [$"Data/metadata/library/{oldN[..2]}/{oldN}/poster.jpg"] = "jpg",
             [$"Data/trickplay/{oldD[..2]}/{oldD}/320 - 10x10/0.jpg"] = "tile",
@@ -48,7 +50,12 @@ public class MigrationEngineTests
         var files = ReadZip(output);
         Assert.Equal("12.4.0", (string?)JsonNode.Parse(files["manifest.json"])!["ServerVersion"]);
         Assert.Equal("/data/movies", files["Root/default/Movies/Movies.mblink"]);
-        Assert.DoesNotContain("Config/encoding.xml", files.Keys);
+
+        // Reset by overwriting: a restore would keep a file that is only left out.
+        var encoding = XDocument.Parse(files["Config/encoding.xml"]).Root!;
+        Assert.Equal("EncodingOptions", encoding.Name.LocalName);
+        Assert.Empty(encoding.Elements());
+        Assert.Contains("1234", files["Config/network.xml"], StringComparison.Ordinal); // not selected
 
         var items = JsonNode.Parse(files["Database/BaseItems.json"])!.AsArray();
         Assert.Equal("/config/root", (string?)items[0]!["Path"]);
