@@ -27,8 +27,9 @@ internal static class DiskSpace
     /// <param name="backupZip">The backup to migrate.</param>
     /// <param name="workParent">The existing folder that will hold the unpacked backup.</param>
     /// <param name="outputDir">The folder that will hold the migrated backup.</param>
+    /// <param name="added">The bytes that are added to the backup.</param>
     /// <param name="getDisk">Returns the disk of a folder, or null when that is unknown.</param>
-    public static string? Check(string backupZip, string workParent, string outputDir, Func<string, DiskInfo?> getDisk)
+    public static string? Check(string backupZip, string workParent, string outputDir, long added, Func<string, DiskInfo?> getDisk)
     {
         long content;
         long unpacked;
@@ -39,7 +40,8 @@ internal static class DiskSpace
         }
 
         // The migrated backup is compressed less, but never grows past its content.
-        var packed = Math.Min(content, new FileInfo(backupZip).Length * 3 / 2);
+        var packed = Math.Min(content, new FileInfo(backupZip).Length * 3 / 2) + added;
+        unpacked += added;
 
         var work = getDisk(workParent);
         var output = getDisk(outputDir);

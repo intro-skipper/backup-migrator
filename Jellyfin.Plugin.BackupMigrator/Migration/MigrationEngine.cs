@@ -33,6 +33,12 @@ public sealed class MigrationSettings
     /// </summary>
     public IReadOnlyList<string> ExcludedItemData { get; init; } = [];
 
+    /// <summary>
+    /// Gets the data folder to take the Intro Skipper plugin's databases from, or
+    /// null to leave them out.
+    /// </summary>
+    public string? IntroSkipperDataPath { get; init; }
+
     /// <summary>Returns a message describing why the settings are unusable, or null.</summary>
     public string? Validate()
     {
@@ -134,8 +140,13 @@ internal sealed class MigrationEngine
 
         _log.Info("Extracting backup");
         var manifest = BackupArchive.Extract(backupZip, workDir, _log, cancellationToken);
+        if (_settings.IntroSkipperDataPath is { } dataPath)
+        {
+            IntroSkipperData.Copy(dataPath, workDir, _log, cancellationToken);
+        }
 
         MigrateFolder(workDir, cancellationToken);
+        IntroSkipperData.AddEmptyLogs(workDir);
 
         _log.Info($"Writing migrated backup {outputZip}");
         BackupArchive.Create(workDir, outputZip, manifest, cancellationToken);
@@ -207,7 +218,7 @@ internal sealed class MigrationEngine
         {
             _log.Warn(
                 $"Not in this backup: {string.Join(", ", _settings.ExcludedItemData)}. Item IDs change, so after restoring into this server "
-                + "the existing files no longer belong to their items and are missing until Jellyfin creates them again.");
+                + "the existing files no longer belong to their items, and their content is missing until it is created again.");
         }
 
         if (ids.StaleIds.Count > 0)
@@ -235,6 +246,7 @@ internal sealed class MigrationEngine
         }
 
         Rename(renames);
+        IntroSkipperData.UpdateIds(workDir, ids.GuidDashed, _log, cancellationToken);
     }
 
     // Moves every file to a temporary name first, then to its final name, so a

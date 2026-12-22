@@ -32,6 +32,9 @@ public sealed class SuggestionsDto
     /// </summary>
     public required IReadOnlyList<string> OtherFolders { get; init; }
 
+    /// <summary>Gets a value indicating whether this server has data of the Intro Skipper plugin.</summary>
+    public required bool HasIntroSkipperData { get; init; }
+
     /// <summary>Gets the mappings from the last run.</summary>
     public required IReadOnlyList<Migration.PathMapping> SavedMappings { get; init; }
 
@@ -106,6 +109,7 @@ public class BackupMigratorController : ControllerBase
             InstallLayouts = InstallLayout.All,
             Libraries = libraries,
             OtherFolders = otherFolders,
+            HasIntroSkipperData = Migration.IntroSkipperData.GetSize(_paths.DataPath) > 0,
             SavedMappings = config?.Mappings.Select(m => new Migration.PathMapping(m.From, m.To)).ToList() ?? [],
             TargetPathSeparator = config?.TargetPathSeparator ?? Path.DirectorySeparatorChar.ToString(),
         };

@@ -158,6 +158,7 @@ public class MigrationRunnerTests
             zipPath,
             "work",
             "out",
+            0,
             folder => folder == "work" ? Disk(workDisk, workFree) : Disk(outputDisk, outputFree));
         Assert.Equal(enough, message is null);
 

@@ -18,6 +18,10 @@
     <PackageReference Include="Jellyfin.Model" Version="12.4.0">
       <ExcludeAssets>runtime</ExcludeAssets>
     </PackageReference>
+    <!-- Not newer than the version Jellyfin 12.4.0 ships. -->
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.14">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>

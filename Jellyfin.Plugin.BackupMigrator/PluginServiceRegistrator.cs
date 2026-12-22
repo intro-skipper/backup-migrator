@@ -1,6 +1,9 @@
+using Jellyfin.Plugin.BackupMigrator.Migration;
 using Jellyfin.Plugin.BackupMigrator.Services;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Jellyfin.Plugin.BackupMigrator;
@@ -12,5 +15,19 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     {
         serviceCollection.AddSingleton<MigrationRunner>();
         serviceCollection.AddHostedService<WorkFolderCleanup>();
+
+        // Jellyfin restores a backup right after this, before any service starts.
+        var paths = serviceCollection.Select(s => s.IsKeyedService ? null : s.ImplementationInstance).OfType<IApplicationPaths>().FirstOrDefault();
+        if (paths is not null)
+        {
+            try
+            {
+                IntroSkipperData.PrepareForRestore(paths.DataPath, TimeSpan.FromSeconds(15));
+            }
+            catch (SqliteException)
+            {
+                // A damaged database must not disable this plugin; Intro Skipper repairs its own.
+            }
+        }
     }
 }

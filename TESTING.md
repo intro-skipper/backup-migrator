@@ -142,6 +142,26 @@ The test used an unmigrated backup, where the paths are the same. There a normal
 start brought the server back with all items and the watch state, and the
 restore worked after the attribute was removed.
 
+## Intro Skipper data
+
+Tested later the same day with Intro Skipper built from its commit `19399bd9` and the
+Backup Migrator version that added this feature. Setup: one season with four
+generated episodes that share a 40-second intro. Intro Skipper found the intro in
+all of them; one episode was then disabled. That gave 4 segments, 20 analysis
+records and 32 cache entries. Media files were copied with their modification dates.
+
+| Test | Result |
+|---|---|
+| Move the library and restore into the same server, on Docker and on Windows | All rows belong to the episodes' new IDs, otherwise identical; both databases pass SQLite's integrity check |
+| Scan and run Intro Skipper's detection again, on both | Nothing changed, so the cache and records were accepted |
+| Move back on Windows | All rows belong to the original IDs again |
+| Windows → new Docker server, Intro Skipper installed after the restore, then scan and detection | The same: all rows identical, nothing analysed again |
+| Restore into the same server while Intro Skipper is detecting, on Docker and on Windows | The restore completes; all rows identical, also after another scan and detection |
+| Restore onto a Docker server that already had Intro Skipper, but not Backup Migrator, and was killed, which left a write-ahead log behind | The same |
+| Control: move without Intro Skipper data | All 57 rows belong to items that no longer exist |
+
+Not tested: a large cache, and undoing a move with a copy of the `introskipper` folder.
+
 ## Between Windows and the official Docker image
 
 One server was moved from Windows to a new Docker container, and from there to

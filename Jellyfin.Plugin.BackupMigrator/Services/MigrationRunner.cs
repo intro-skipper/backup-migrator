@@ -25,6 +25,9 @@ public sealed class MigrationRequest
     public bool IncludeSubtitles { get; set; } = true;
 
     public bool IncludeTrickplay { get; set; } = true;
+
+    /// <summary>Gets or sets a value indicating whether the Intro Skipper plugin's databases are added.</summary>
+    public bool IncludeIntroSkipper { get; set; } = true;
 }
 
 /// <summary>The state of the current or last migration.</summary>
@@ -167,10 +170,12 @@ public sealed class MigrationRunner : IMigrationLog
                     (request.IncludeMetadata, "metadata"),
                     (request.IncludeSubtitles, "subtitles"),
                     (request.IncludeTrickplay, "trickplay images"),
+                    (request.IncludeIntroSkipper || IntroSkipperData.GetSize(_paths.DataPath) == 0, "Intro Skipper data"),
                 }
                 .Where(d => !d.Included)
                 .Select(d => d.Name)
                 .ToArray(),
+            IntroSkipperDataPath = request.IncludeIntroSkipper ? _paths.DataPath : null,
         };
         if (settings.Validate() is { } error)
         {
@@ -322,7 +327,8 @@ public sealed class MigrationRunner : IMigrationLog
         cancellationToken.ThrowIfCancellationRequested();
 
         var backupDir = Path.GetDirectoryName(manifest.Path)!;
-        if (DiskSpace.Check(manifest.Path, _paths.DataPath, backupDir, DiskSpace.GetDisk) is { } problem)
+        var added = request.IncludeIntroSkipper ? IntroSkipperData.GetSize(_paths.DataPath) : 0;
+        if (DiskSpace.Check(manifest.Path, _paths.DataPath, backupDir, added, DiskSpace.GetDisk) is { } problem)
         {
             throw new IOException(problem);
         }

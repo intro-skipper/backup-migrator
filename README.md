@@ -21,6 +21,10 @@ backup to restore — on another machine, or into this server.
   This includes people, studios, genres and artists when a custom metadata folder
   outside the data directory moves.
 - Keys that contain such an ID, such as the watch data keys of episodes.
+- **Intro Skipper data**, if that plugin is used here: its segments, disabled
+  items, season settings and analysis cache (`data/introskipper`) are added to the
+  migrated backup with their item IDs updated, so nothing has to be analysed
+  again. Jellyfin's own backup does not contain them.
 - Metadata files and folders named after a changed ID. Renames go through a
   temporary name first, so swapping two libraries' paths is safe.
 - Optionally resets `config/encoding.xml` (machine-specific transcoding settings)
@@ -37,6 +41,11 @@ directory) has a mapping of its own.
   their settings (`plugins/`), Live TV timers (`data/livetv/*.json`) and an
   uploaded splash screen (`data/splashscreen-upload.*`). Extracted attachments
   are missing too, but Jellyfin recreates them.
+- **Intro Skipper itself and its settings** are not in the backup. On a new server,
+  restore first, then install Intro Skipper (the same or a newer version) and copy
+  `plugins/configurations/IntroSkipper.xml` while the server is stopped. With other
+  settings, or if the media files lose their modification date when you copy them,
+  it analyses episodes again.
 - **Custom metadata folder:** Jellyfin restores metadata files into the metadata
   folder in use *before* the restore. If the migrated backup configures another
   one, move the files there afterwards; the log names the folder.
@@ -85,6 +94,12 @@ directory) has a mapping of its own.
      Or
    - **Restore into this server**: Jellyfin restores the migrated backup and
      restarts. Only use this with paths that exist on this machine.
+
+     If you use Intro Skipper, stop the server and copy its `introskipper` folder
+     (in the `data` folder inside Jellyfin's data directory) before you do this. The
+     original backup does not contain it: to undo the move, restore the original
+     backup, stop the server, and replace the folder with your copy. Otherwise its
+     data keeps the new item IDs, and Intro Skipper deletes it when it cleans up.
 
 ## Building
 
