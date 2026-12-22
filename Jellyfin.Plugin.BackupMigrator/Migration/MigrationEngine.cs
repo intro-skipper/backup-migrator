@@ -133,13 +133,12 @@ internal sealed class MigrationEngine
         }
 
         _log.Info("Extracting backup");
-        var manifest = BackupArchive.Extract(backupZip, workDir, _log);
-        cancellationToken.ThrowIfCancellationRequested();
+        var manifest = BackupArchive.Extract(backupZip, workDir, _log, cancellationToken);
 
         MigrateFolder(workDir, cancellationToken);
 
         _log.Info($"Writing migrated backup {outputZip}");
-        BackupArchive.Create(workDir, outputZip, manifest);
+        BackupArchive.Create(workDir, outputZip, manifest, cancellationToken);
         _log.Info("Migration complete.");
     }
 

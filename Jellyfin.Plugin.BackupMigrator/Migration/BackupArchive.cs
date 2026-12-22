@@ -32,7 +32,7 @@ internal static class BackupArchive
     /// Empties <paramref name="workDir"/>, extracts the backup into it and returns
     /// the backup's manifest.
     /// </summary>
-    public static JsonObject Extract(string zipPath, string workDir, IMigrationLog log)
+    public static JsonObject Extract(string zipPath, string workDir, IMigrationLog log, CancellationToken cancellationToken)
     {
         using var zip = ZipFile.OpenRead(zipPath);
         var manifest = ReadManifest(zip);
@@ -57,6 +57,7 @@ internal static class BackupArchive
 
         foreach (var entry in zip.Entries)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var name = entry.FullName.Replace(Path.DirectorySeparatorChar, '/');
             if (name == ManifestName || name.EndsWith('/'))
             {
@@ -97,7 +98,7 @@ internal static class BackupArchive
     /// archive is written next to the target and moved into place only when it
     /// is complete.
     /// </summary>
-    public static void Create(string workDir, string zipPath, JsonObject manifest)
+    public static void Create(string workDir, string zipPath, JsonObject manifest, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(zipPath))!);
         var temp = zipPath + ".tmp";
@@ -123,6 +124,7 @@ internal static class BackupArchive
 
                     foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         var rel = Path.GetRelativePath(dir, file).Replace(Path.DirectorySeparatorChar, '/');
                         zip.CreateEntryFromFile(file, prefix + rel, CompressionLevel.Fastest);
                     }

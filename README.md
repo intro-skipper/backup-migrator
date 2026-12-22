@@ -57,7 +57,8 @@ directory) has a mapping of its own.
    | `JELLYFIN_CONFIG_DIR` | `/config/config` | `/config` | `/etc/jellyfin` | `C:\ProgramData\Jellyfin\Server\config` |
    | `JELLYFIN_CACHE_DIR` | `/cache` | `/config/cache` | `/var/cache/jellyfin` | `C:\ProgramData\Jellyfin\Server\cache` |
    | `JELLYFIN_LOG_DIR` | `/config/log` | `/config/log` | `/var/log/jellyfin` | `C:\ProgramData\Jellyfin\Server\log` |
-3. **Create backup and migrate**. The original backup and
+3. **Create backup and migrate**. The disk needs room for the unpacked backup and a
+   second zip; this is checked before unpacking. The original backup and
    `jellyfin-backup-<date>-migrated.zip` both end up in the backup folder (and in
    Dashboard → Backups).
 4. Then either
@@ -80,12 +81,17 @@ Jellyfin 12.4 (`net10.0`); other major versions need their own build.
 
 ## API
 
-All endpoints need an administrator.
+All endpoints need an administrator. A request that is refused returns its reason
+as a JSON string: 400 for invalid input, 409 when it does not fit the current
+state (already running, library scan in progress, nothing to cancel or restore).
+A body that does not match the expected fields gets ASP.NET's own 400 or 415
+response, a JSON object.
 
 | Method | Path | |
 |---|---|---|
 | GET | `/BackupMigrator/Suggestions` | Server directories, guessed install type, library and other folders, last mappings |
 | POST | `/BackupMigrator/Start` | Start backup + migration |
-| GET | `/BackupMigrator/Status?since=n` | State and log lines from index `n` |
+| POST | `/BackupMigrator/Cancel` | Stop the running migration; a backup Jellyfin is creating finishes first |
+| GET | `/BackupMigrator/Status?since=n&runId=id` | State and log lines from index `n`. Pass the last `NextIndex` and `RunId`; when another run has started, the whole log is returned |
 | GET | `/BackupMigrator/Download` | The migrated backup |
 | POST | `/BackupMigrator/Restore` | Restore the migrated backup here and restart |

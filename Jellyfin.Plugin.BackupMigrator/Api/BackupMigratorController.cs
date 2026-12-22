@@ -112,28 +112,30 @@ public class BackupMigratorController : ControllerBase
     }
 
     /// <summary>Returns the state and the log lines from <paramref name="since"/> on.</summary>
+    /// <param name="since">The first log line to return.</param>
+    /// <param name="runId">The RunId that <paramref name="since"/> came with; the whole log is returned when another run has started.</param>
     [HttpGet("Status")]
-    public ActionResult<MigrationStatus> GetStatus([FromQuery] int since = 0) => _runner.GetStatus(since);
+    public ActionResult<MigrationStatus> GetStatus([FromQuery] int since = 0, [FromQuery] string? runId = null)
+        => _runner.GetStatus(since, runId);
 
     /// <summary>Backs up the server and migrates the backup in the background.</summary>
     [HttpPost("Start")]
     [ProducesResponseType(StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult Start([FromBody] MigrationRequest request)
-    {
-        var error = _runner.Start(request);
-        return error is null ? Accepted() : BadRequest(error);
-    }
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public ActionResult Start([FromBody] MigrationRequest request) => ToResult(_runner.Start(request));
+
+    /// <summary>Asks the running migration to stop.</summary>
+    [HttpPost("Cancel")]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public ActionResult Cancel() => ToResult(_runner.Cancel());
 
     /// <summary>Restores the migrated backup into this server and restarts it.</summary>
     [HttpPost("Restore")]
     [ProducesResponseType(StatusCodes.Status202Accepted)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult Restore()
-    {
-        var error = _runner.RestoreHere();
-        return error is null ? Accepted() : BadRequest(error);
-    }
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public ActionResult Restore() => ToResult(_runner.RestoreHere());
 
     /// <summary>Downloads the migrated backup.</summary>
     [HttpGet("Download")]
@@ -150,4 +152,7 @@ public class BackupMigratorController : ControllerBase
 
         return PhysicalFile(output, "application/zip", Path.GetFileName(output), enableRangeProcessing: true);
     }
+
+    private ActionResult ToResult(RunnerError? error)
+        => error is null ? Accepted() : error.IsConflict ? Conflict(error.Message) : BadRequest(error.Message);
 }

@@ -2,7 +2,9 @@ using Jellyfin.Plugin.BackupMigrator.Configuration;
 using Jellyfin.Plugin.BackupMigrator.Migration;
 using Jellyfin.Server.Implementations.SystemBackupService;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.SystemBackupService;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.BackupMigrator.Services;
@@ -28,8 +30,14 @@ public sealed class MigrationRequest
 /// <summary>The state of the current or last migration.</summary>
 public sealed class MigrationStatus
 {
-    /// <summary>Gets the state: Idle, Running, Succeeded or Failed.</summary>
+    /// <summary>Gets the state: Idle, Running, Succeeded, Failed or Cancelled.</summary>
     public required string State { get; init; }
+
+    /// <summary>Gets the ID of the run that the log belongs to.</summary>
+    public required string RunId { get; init; }
+
+    /// <summary>Gets a value indicating whether the current run was asked to stop.</summary>
+    public required bool CancelRequested { get; init; }
 
     /// <summary>Gets the log lines from the requested index on.</summary>
     public required IReadOnlyList<string> Log { get; init; }
@@ -44,6 +52,13 @@ public sealed class MigrationStatus
     public string? Error { get; init; }
 }
 
+/// <summary>Why a request was refused.</summary>
+/// <param name="Message">The reason, for the user.</param>
+/// <param name="IsConflict">
+/// Whether the request itself is fine, but does not fit the server's current state.
+/// </param>
+public sealed record RunnerError(string Message, bool IsConflict);
+
 /// <summary>
 /// Runs one migration at a time in the background: creates a full system
 /// backup, migrates it into a new backup next to it, and can restore that into
@@ -52,17 +67,28 @@ public sealed class MigrationStatus
 public sealed class MigrationRunner : IMigrationLog
 {
     private readonly IBackupService _backupService;
+    private readonly ILibraryManager _libraryManager;
+    private readonly IHostApplicationLifetime _lifetime;
     private readonly IApplicationPaths _paths;
     private readonly ILogger<MigrationRunner> _logger;
     private readonly Lock _lock = new();
     private readonly List<string> _log = [];
     private string _state = "Idle";
+    private string _runId = NewRunId();
+    private CancellationTokenSource? _cancellation;
     private string? _outputPath;
     private string? _error;
 
-    public MigrationRunner(IBackupService backupService, IApplicationPaths paths, ILogger<MigrationRunner> logger)
+    public MigrationRunner(
+        IBackupService backupService,
+        ILibraryManager libraryManager,
+        IHostApplicationLifetime lifetime,
+        IApplicationPaths paths,
+        ILogger<MigrationRunner> logger)
     {
         _backupService = backupService;
+        _libraryManager = libraryManager;
+        _lifetime = lifetime;
         _paths = paths;
         _logger = logger;
 
@@ -83,14 +109,24 @@ public sealed class MigrationRunner : IMigrationLog
     /// </summary>
     public static string GetWorkDir(IApplicationPaths paths) => Path.Combine(paths.DataPath, "backup-migrator");
 
-    public MigrationStatus GetStatus(int since)
+    /// <summary>Returns the state and the log from an index on.</summary>
+    /// <param name="since">The first log line to return.</param>
+    /// <param name="runId">The run that index belongs to; for another run the whole log is returned.</param>
+    public MigrationStatus GetStatus(int since, string? runId = null)
     {
         lock (_lock)
         {
+            if (runId is not null && runId != _runId)
+            {
+                since = 0;
+            }
+
             since = Math.Clamp(since, 0, _log.Count);
             return new MigrationStatus
             {
                 State = _state,
+                RunId = _runId,
+                CancelRequested = _state == "Running" && _cancellation is { IsCancellationRequested: true },
                 Log = _log.GetRange(since, _log.Count - since),
                 NextIndex = _log.Count,
                 OutputFile = _outputPath is null ? null : Path.GetFileName(_outputPath),
@@ -99,18 +135,27 @@ public sealed class MigrationRunner : IMigrationLog
         }
     }
 
-    /// <summary>Gets the migrated backup of the last successful run, if it still exists.</summary>
+    /// <summary>
+    /// Gets the migrated backup of the last successful run, if it still exists. A
+    /// cancelled run keeps the one from before.
+    /// </summary>
     public string? GetOutputPath()
     {
         lock (_lock)
         {
-            return _state == "Succeeded" && _outputPath is not null && File.Exists(_outputPath) ? _outputPath : null;
+            return _state != "Running" && _outputPath is not null && File.Exists(_outputPath) ? _outputPath : null;
         }
     }
 
-    /// <summary>Starts a migration; returns an error message when it cannot start.</summary>
-    public string? Start(MigrationRequest request)
+    /// <summary>Starts a migration; returns an error when it cannot start.</summary>
+    public RunnerError? Start(MigrationRequest request)
     {
+        // JSON can hold null where the types do not allow it.
+        if (request.Mappings is null || request.Mappings.Any(m => m is null || m.From is null || m.To is null))
+        {
+            return new("Every mapping needs a source and a target.", IsConflict: false);
+        }
+
         var settings = new MigrationSettings
         {
             Mappings = request.Mappings.Select(m => new PathMapping(m.From.Trim(), m.To.Trim())).ToArray(),
@@ -129,18 +174,31 @@ public sealed class MigrationRunner : IMigrationLog
         };
         if (settings.Validate() is { } error)
         {
-            return error;
+            return new(error, IsConflict: false);
         }
 
+        CancellationToken cancellationToken;
+        string? previousOutput;
         lock (_lock)
         {
             if (_state == "Running")
             {
-                return "A migration is already running.";
+                return new("A migration is already running.", IsConflict: true);
             }
 
+            // Jellyfin refuses to create a backup then; say so before the run starts.
+            if (_libraryManager.IsScanRunning)
+            {
+                return new("A library scan is running. Try again when it has finished.", IsConflict: true);
+            }
+
+            _cancellation?.Dispose();
+            _cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.ApplicationStopping);
+            cancellationToken = _cancellation.Token;
+            _runId = NewRunId();
             _state = "Running";
             _log.Clear();
+            previousOutput = _outputPath;
             _outputPath = null;
             _error = null;
         }
@@ -150,17 +208,39 @@ public sealed class MigrationRunner : IMigrationLog
             c.Mappings = request.Mappings.Select(m => new SavedMapping { From = m.From, To = m.To }).ToArray();
             c.TargetPathSeparator = request.TargetPathSeparator;
         });
-        _ = Task.Run(() => RunAsync(settings, request));
+        _ = Task.Run(() => RunAsync(settings, request, previousOutput, cancellationToken), CancellationToken.None);
+        return null;
+    }
+
+    /// <summary>Asks the current run to stop. A backup that Jellyfin is creating finishes first.</summary>
+    public RunnerError? Cancel()
+    {
+        lock (_lock)
+        {
+            if (_state != "Running" || _cancellation is null)
+            {
+                return new("No migration is running.", IsConflict: true);
+            }
+
+            if (_cancellation.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            _log.Add("Cancelling.");
+            _cancellation.Cancel();
+        }
+
         return null;
     }
 
     /// <summary>Restores the migrated backup into this server and restarts it.</summary>
-    public string? RestoreHere()
+    public RunnerError? RestoreHere()
     {
         var output = GetOutputPath();
         if (output is null)
         {
-            return "There is no migrated backup to restore.";
+            return new("There is no migrated backup to restore.", IsConflict: true);
         }
 
         Info($"Restoring {Path.GetFileName(output)} and restarting the server.");
@@ -183,59 +263,92 @@ public sealed class MigrationRunner : IMigrationLog
         Append("Warning: " + message);
     }
 
-    private async Task RunAsync(MigrationSettings settings, MigrationRequest request)
+    private async Task RunAsync(
+        MigrationSettings settings,
+        MigrationRequest request,
+        string? previousOutput,
+        CancellationToken cancellationToken)
     {
-        var workDir = GetWorkDir(_paths);
+        string? output = null;
+        string? error = null;
+        string state;
         try
         {
-            Info("Creating a full system backup. This can take a while.");
-            var manifest = await _backupService.CreateBackupAsync(new BackupOptionsDto
-            {
-                Database = true,
-                Metadata = request.IncludeMetadata,
-                Subtitles = request.IncludeSubtitles,
-                Trickplay = request.IncludeTrickplay,
-            }).ConfigureAwait(false);
-            Info($"Backup created: {manifest.Path}");
+            output = await MigrateAsync(settings, request, cancellationToken).ConfigureAwait(false);
+            state = "Succeeded";
 
-            var output = Path.Combine(
-                Path.GetDirectoryName(manifest.Path)!,
-                Path.GetFileNameWithoutExtension(manifest.Path) + "-migrated.zip");
-            new MigrationEngine(settings, this).Run(manifest.Path, workDir, output, CancellationToken.None);
-
-            lock (_lock)
-            {
-                _outputPath = output;
-                _state = "Succeeded";
-            }
-
+            // Before the cleanup, which can take a while: the server may stop during it.
             SaveSettings(c => c.LastOutputPath = output);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            Info("Migration cancelled. A backup that was already created is kept.");
+            state = "Cancelled";
+            if (File.Exists(previousOutput))
+            {
+                output = previousOutput;
+                Info($"The earlier migrated backup is still available: {previousOutput}");
+            }
         }
         catch (Exception e)
         {
             _logger.LogError(e, "Backup migration failed");
             Append("Migration failed: " + e.Message);
-            lock (_lock)
-            {
-                _error = e.Message;
-                _state = "Failed";
-            }
+            error = e.Message;
+            state = "Failed";
         }
-        finally
+
+        // Clean up before the state allows the next run, which uses the same folder.
+        DeleteWorkDir();
+        lock (_lock)
         {
-            try
-            {
-                if (Directory.Exists(workDir))
-                {
-                    Directory.Delete(workDir, true);
-                }
-            }
-            catch (IOException e)
-            {
-                _logger.LogWarning(e, "Could not remove the working folder {WorkDir}", workDir);
-            }
+            _outputPath = output;
+            _error = error;
+            _state = state;
         }
     }
+
+    private async Task<string> MigrateAsync(MigrationSettings settings, MigrationRequest request, CancellationToken cancellationToken)
+    {
+        Info("Creating a full system backup. This can take a while.");
+        var manifest = await _backupService.CreateBackupAsync(new BackupOptionsDto
+        {
+            Database = true,
+            Metadata = request.IncludeMetadata,
+            Subtitles = request.IncludeSubtitles,
+            Trickplay = request.IncludeTrickplay,
+        }).ConfigureAwait(false);
+        Info($"Backup created: {manifest.Path}");
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var backupDir = Path.GetDirectoryName(manifest.Path)!;
+        if (DiskSpace.Check(manifest.Path, _paths.DataPath, backupDir, DiskSpace.GetDisk) is { } problem)
+        {
+            throw new IOException(problem);
+        }
+
+        var output = Path.Combine(backupDir, Path.GetFileNameWithoutExtension(manifest.Path) + "-migrated.zip");
+        new MigrationEngine(settings, this).Run(manifest.Path, GetWorkDir(_paths), output, cancellationToken);
+        return output;
+    }
+
+    private void DeleteWorkDir()
+    {
+        var workDir = GetWorkDir(_paths);
+        try
+        {
+            if (Directory.Exists(workDir))
+            {
+                Directory.Delete(workDir, true);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(e, "Could not remove the working folder {WorkDir}", workDir);
+        }
+    }
+
+    private static string NewRunId() => Guid.NewGuid().ToString("N");
 
     private void Append(string line)
     {

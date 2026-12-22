@@ -68,6 +68,9 @@
 
                 <div id="bmStatusSection" style="display: none; margin-top: 2em;">
                     <h3 class="sectionTitle">Progress: <span id="bmState"></span></h3>
+                    <button is="emby-button" type="button" id="bmCancel" class="raised button-alt" style="display: none;">
+                        <span>Cancel migration</span>
+                    </button>
                     <pre id="bmLog" style="max-height: 24em; overflow: auto; white-space: pre-wrap;"></pre>
                     <div id="bmResult" style="display: none;">
                         <p>Migrated backup: <strong id="bmOutputFile"></strong> (also listed under Dashboard → Backups).</p>
@@ -87,6 +90,7 @@
                 const page = document.querySelector('#BackupMigratorPage');
                 const rows = page.querySelector('#bmRows');
                 let logIndex = 0;
+                let runId = null;
                 let pollTimer = null;
 
                 function addRow(from, to, label) {
@@ -262,13 +266,19 @@
                     page.querySelector('#bmStatusSection').style.display = status.State === 'Idle' ? 'none' : '';
                     page.querySelector('#bmState').textContent = status.State;
                     const log = page.querySelector('#bmLog');
+                    if (status.RunId !== runId) {
+                        // Another run started, perhaps from another tab; this is its whole log.
+                        runId = status.RunId;
+                        log.textContent = '';
+                    }
                     if (status.Log.length) {
                         log.textContent += status.Log.join('\n') + '\n';
                         log.scrollTop = log.scrollHeight;
                     }
                     logIndex = status.NextIndex;
 
-                    const done = status.State === 'Succeeded' && status.OutputFile;
+                    // A cancelled run keeps the migrated backup from before.
+                    const done = status.State !== 'Running' && status.OutputFile;
                     page.querySelector('#bmResult').style.display = done ? '' : 'none';
                     if (done) {
                         page.querySelector('#bmOutputFile').textContent = status.OutputFile;
@@ -277,12 +287,17 @@
                             // with legacy authorization enabled, "ApiKey" always does.
                             ApiClient.getUrl('BackupMigrator/Download', { ApiKey: ApiClient.accessToken() });
                     }
-                    page.querySelector('#bmStart').disabled = status.State === 'Running';
+                    const running = status.State === 'Running';
+                    page.querySelector('#bmStart').disabled = running;
+                    const cancelButton = page.querySelector('#bmCancel');
+                    cancelButton.style.display = running ? '' : 'none';
+                    cancelButton.disabled = status.CancelRequested;
+                    cancelButton.querySelector('span').textContent = status.CancelRequested ? 'Cancelling…' : 'Cancel migration';
                 }
 
                 async function poll() {
                     try {
-                        const status = await ApiClient.getJSON(ApiClient.getUrl('BackupMigrator/Status', { since: logIndex }));
+                        const status = await ApiClient.getJSON(ApiClient.getUrl('BackupMigrator/Status', runId ? { since: logIndex, runId: runId } : {}));
                         showStatus(status);
                         if (status.State !== 'Running') {
                             stopPolling();
@@ -304,6 +319,27 @@
                     }
                 }
 
+                // The server sends its messages as JSON strings; anything else, such
+                // as an error page, is not for the user.
+                async function errorText(e, fallback) {
+                    try {
+                        const message = JSON.parse(await e.text());
+                        return typeof message === 'string' ? message : fallback;
+                    } catch (ignored) {
+                        return fallback;
+                    }
+                }
+
+                async function cancel() {
+                    page.querySelector('#bmCancel').disabled = true;
+                    try {
+                        await ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('BackupMigrator/Cancel') });
+                    } catch (e) {
+                        Dashboard.alert(await errorText(e, 'The migration could not be cancelled.'));
+                    }
+                    await poll();
+                }
+
                 async function start() {
                     const body = {
                         Mappings: readMappings().map(m => ({ From: m.from, To: m.to })),
@@ -322,12 +358,9 @@
                             contentType: 'application/json'
                         });
                     } catch (e) {
-                        const text = e && e.text ? await e.text() : 'The migration could not be started.';
-                        Dashboard.alert(text);
+                        Dashboard.alert(await errorText(e, 'The migration could not be started.'));
                         return;
                     }
-                    page.querySelector('#bmLog').textContent = '';
-                    logIndex = 0;
                     await poll();
                     startPolling();
                 }
@@ -355,7 +388,7 @@
                         await ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('BackupMigrator/Restore') });
                         Dashboard.alert('The server is restarting to restore the migrated backup.');
                     } catch (e) {
-                        Dashboard.alert(e && e.text ? await e.text() : 'The restore could not be started.');
+                        Dashboard.alert(await errorText(e, 'The restore could not be started.'));
                     }
                 }
 
@@ -366,14 +399,14 @@
                 });
                 page.querySelector('#bmTarget').addEventListener('change', applyTarget);
                 page.querySelector('#bmStart').addEventListener('click', start);
+                page.querySelector('#bmCancel').addEventListener('click', cancel);
                 page.querySelector('#bmRestore').addEventListener('click', restore);
 
                 page.addEventListener('pageshow', async () => {
                     Dashboard.showLoadingMsg();
                     try {
                         await loadSuggestions();
-                        page.querySelector('#bmLog').textContent = '';
-                        logIndex = 0;
+                        runId = null;
                         await poll();
                         if (page.querySelector('#bmState').textContent === 'Running') {
                             startPolling();

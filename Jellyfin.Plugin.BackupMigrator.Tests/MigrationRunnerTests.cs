@@ -1,0 +1,220 @@
+using System.IO.Compression;
+using System.Reflection;
+using Jellyfin.Plugin.BackupMigrator.Migration;
+using Jellyfin.Plugin.BackupMigrator.Services;
+using Jellyfin.Server.Implementations.SystemBackupService;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.SystemBackupService;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Jellyfin.Plugin.BackupMigrator.Tests;
+
+public class MigrationRunnerTests
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory().FullName;
+    private TaskCompletionSource _backupMayFinish = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly MigrationRunner _runner;
+    private bool _scanRunning;
+
+    public MigrationRunnerTests()
+    {
+        _runner = new MigrationRunner(
+            Fake<IBackupService>(("CreateBackupAsync", () => CreateBackup())),
+            Fake<ILibraryManager>(("get_IsScanRunning", () => _scanRunning)),
+            Fake<IHostApplicationLifetime>(("get_ApplicationStopping", () => _stopping.Token)),
+            Fake<IApplicationPaths>(("get_DataPath", () => _dir)),
+            NullLogger<MigrationRunner>.Instance);
+    }
+
+    [Fact]
+    public async Task RunsAndReportsEachRunSeparately()
+    {
+        var idle = _runner.GetStatus(0);
+        Assert.Equal("Idle", idle.State);
+        Assert.Null(_runner.Start(Request()));
+        Assert.True(_runner.Start(Request())!.IsConflict);
+        _backupMayFinish.SetResult();
+        var first = await Finish();
+        Assert.Equal("Succeeded", first.State);
+        Assert.NotNull(_runner.GetOutputPath());
+        Assert.False(Directory.Exists(Path.Combine(_dir, "backup-migrator")));
+
+        // Same run: only new lines. After another run started: its whole log.
+        Assert.Empty(_runner.GetStatus(first.NextIndex, first.RunId).Log);
+        Assert.Null(_runner.Start(Request()));
+        await Finish();
+        var second = _runner.GetStatus(first.NextIndex, first.RunId);
+        Assert.NotEqual(first.RunId, second.RunId);
+        Assert.Equal(second.NextIndex, second.Log.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopsWhenCancelledOrShuttingDown(bool shutdown)
+    {
+        Assert.True(_runner.Cancel()!.IsConflict);
+        Assert.Null(_runner.Start(Request()));
+        if (shutdown)
+        {
+            await _stopping.CancelAsync();
+        }
+        else
+        {
+            Assert.Null(_runner.Cancel());
+            Assert.Null(_runner.Cancel()); // asking twice is fine
+        }
+
+        Assert.True(_runner.GetStatus(0).CancelRequested);
+        _backupMayFinish.SetResult();
+        var status = await Finish();
+
+        Assert.Equal("Cancelled", status.State);
+        Assert.False(status.CancelRequested);
+        Assert.Null(status.Error);
+        Assert.Null(_runner.GetOutputPath());
+        Assert.True(_runner.RestoreHere()!.IsConflict);
+        Assert.Equal(["backup.zip"], Directory.GetFileSystemEntries(_dir).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task CancellingKeepsTheEarlierMigratedBackup()
+    {
+        _backupMayFinish.SetResult();
+        Assert.Null(_runner.Start(Request()));
+        await Finish();
+        var earlier = _runner.GetOutputPath();
+        Assert.NotNull(earlier);
+
+        _backupMayFinish = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.Null(_runner.Start(Request()));
+        Assert.Null(_runner.GetOutputPath());
+        Assert.Null(_runner.Cancel());
+        _backupMayFinish.SetResult();
+        var status = await Finish();
+
+        Assert.Equal("Cancelled", status.State);
+        Assert.Equal(earlier, _runner.GetOutputPath());
+        Assert.Equal(Path.GetFileName(earlier), status.OutputFile);
+        Assert.Contains(status.Log, l => l.Contains(earlier, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void CancellingWhilePackingLeavesNoPartialBackup()
+    {
+        var work = Path.Combine(_dir, "work");
+        Directory.CreateDirectory(Path.Combine(work, "config"));
+        File.WriteAllText(Path.Combine(work, "config", "a.xml"), "<a />");
+        Assert.Throws<OperationCanceledException>(
+            () => BackupArchive.Create(work, Path.Combine(_dir, "out.zip"), [], new CancellationToken(true)));
+        Assert.Empty(Directory.GetFiles(_dir));
+    }
+
+    [Fact]
+    public void RefusesDuringLibraryScan()
+    {
+        _scanRunning = true;
+        Assert.True(_runner.Start(Request())!.IsConflict);
+        Assert.Equal("Idle", _runner.GetStatus(0).State);
+    }
+
+    [Fact]
+    public void RefusesIncompleteRequests()
+    {
+        MigrationRequest[] requests =
+        [
+            new() { Mappings = null! },
+            new() { Mappings = [null!] },
+            new() { Mappings = [new(null!, "/b")] },
+            new() { Mappings = [new("/a", null!)] },
+        ];
+        Assert.All(requests, r => Assert.False(_runner.Start(r)!.IsConflict));
+    }
+
+    [Theory]
+    // The backup below needs 1000 bytes plus one disk block unpacked, and 1000 bytes packed.
+    [InlineData("a", 6096, "a", 6096, true)]
+    [InlineData("a", 6095, "a", 6095, false)]
+    [InlineData("a", 5096, "b", 1000, true)]
+    [InlineData("a", 5095, "b", 1000, false)]
+    [InlineData("a", 5096, "b", 999, false)]
+    // Two disks of the same size: different free space tells them apart.
+    [InlineData("a", 5096, "a", 1_000_000_000, true)]
+    [InlineData(null, 0, null, 0, true)]
+    public void ChecksDiskSpace(string? workDisk, long workFree, string? outputDisk, long outputFree, bool enough)
+    {
+        var zipPath = Path.Combine(_dir, "in.zip");
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            using var stream = zip.CreateEntry("x", CompressionLevel.NoCompression).Open();
+            stream.Write(new byte[1000]);
+        }
+
+        var message = DiskSpace.Check(
+            zipPath,
+            "work",
+            "out",
+            folder => folder == "work" ? Disk(workDisk, workFree) : Disk(outputDisk, outputFree));
+        Assert.Equal(enough, message is null);
+
+        static DiskInfo? Disk(string? name, long free) => name is null ? null : new(name, DiskSpace.Reserve + free);
+    }
+
+    [Fact]
+    public void FindsTheDiskOfAFolder() => Assert.True(DiskSpace.GetDisk(_dir)!.Free > 0);
+
+    private static MigrationRequest Request() => new() { Mappings = [new("/a", "/b")], TargetPathSeparator = "/" };
+
+    private async Task<MigrationStatus> Finish()
+    {
+        for (var i = 0; i < 500 && _runner.GetStatus(0).State == "Running"; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        return _runner.GetStatus(0);
+    }
+
+    private async Task<BackupManifestDto> CreateBackup()
+    {
+        await _backupMayFinish.Task;
+        var path = Path.Combine(_dir, "backup.zip");
+        File.Delete(path);
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            using var writer = new StreamWriter(zip.CreateEntry("manifest.json").Open());
+            writer.Write("{}");
+        }
+
+        return new BackupManifestDto
+        {
+            Path = path,
+            ServerVersion = new Version(12, 4),
+            BackupEngineVersion = new Version(0, 2),
+            DateCreated = DateTimeOffset.UtcNow,
+            Options = new BackupOptionsDto(),
+        };
+    }
+
+    private static T Fake<T>(params (string Method, Func<object?> Result)[] methods)
+        where T : class
+    {
+        var proxy = DispatchProxy.Create<T, FakeProxy>();
+        ((FakeProxy)(object)proxy).Methods = methods.ToDictionary(m => m.Method, m => m.Result);
+        return proxy;
+    }
+
+    public class FakeProxy : DispatchProxy
+    {
+        public Dictionary<string, Func<object?>> Methods { get; set; } = [];
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            => Methods.TryGetValue(targetMethod!.Name, out var result)
+                ? result()
+                : throw new NotSupportedException(targetMethod.Name);
+    }
+}
