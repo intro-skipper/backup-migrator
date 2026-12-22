@@ -24,6 +24,92 @@ internal static class JsonText
 
     private static readonly JsonSerializerOptions _indentedOptions = new(_writeOptions) { WriteIndented = true };
 
+    // Without indentation, like Serialize.
+    private static readonly JsonWriterOptions _writerOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>
+    /// Changes a file that holds one array, such as a database table, item by item:
+    /// a table can be far too large to hold in memory. <paramref name="edit"/> gets
+    /// each item and returns how many changes it made, or null to remove the item.
+    /// The file is replaced only when all of it was read and something changed.
+    /// </summary>
+    /// <returns>The number of changed values and removed items.</returns>
+    public static int RewriteArray(string file, Func<JsonNode?, int?> edit, CancellationToken cancellationToken)
+    {
+        var temp = file + ".tmp";
+        var modified = 0;
+        try
+        {
+            using (var output = File.Create(temp))
+            using (var writer = new Utf8JsonWriter(output, _writerOptions))
+            {
+                writer.WriteStartArray();
+                foreach (var item in ReadArray<JsonNode?>(file, cancellationToken))
+                {
+                    if (edit(item) is not { } changes)
+                    {
+                        modified++;
+                        continue;
+                    }
+
+                    modified += changes;
+                    if (item is null)
+                    {
+                        writer.WriteNullValue();
+                    }
+                    else
+                    {
+                        item.WriteTo(writer);
+                    }
+
+                    // The writer keeps everything in memory until it is flushed.
+                    if (writer.BytesPending > 64 * 1024)
+                    {
+                        writer.Flush();
+                    }
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (modified > 0)
+            {
+                File.Move(temp, file, overwrite: true);
+            }
+
+            return modified;
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+    }
+
+    /// <summary>Reads the items of a file that holds one array, one at a time.</summary>
+    public static IEnumerable<T?> ReadArray<T>(string file, CancellationToken cancellationToken = default)
+    {
+        using var stream = File.OpenRead(file);
+        foreach (var item in JsonSerializer.DeserializeAsyncEnumerable<T>(stream, cancellationToken: cancellationToken)
+            .ToBlockingEnumerable(cancellationToken))
+        {
+            yield return item;
+        }
+    }
+
+    /// <summary>Returns whether a file starts like a JSON array.</summary>
+    public static bool IsArray(string file)
+    {
+        using var reader = new StreamReader(file);
+        int c;
+        do
+        {
+            c = reader.Read();
+        }
+        while (c >= 0 && char.IsWhiteSpace((char)c));
+
+        return c == '[';
+    }
+
     public static JsonNode? Parse(string text) => JsonNode.Parse(text);
 
     public static string Serialize(JsonNode? node, bool indented = false)

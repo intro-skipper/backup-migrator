@@ -33,10 +33,14 @@ internal static class DiskSpace
     {
         long content;
         long unpacked;
+        long largest;
         using (var zip = ZipFile.OpenRead(backupZip))
         {
             content = zip.Entries.Sum(e => e.Length);
             unpacked = content + (zip.Entries.Count * PerFile);
+
+            // A database table is replaced by a new file, before the backup is packed.
+            largest = zip.Entries.Where(e => e.FullName.StartsWith("Database", StringComparison.Ordinal)).Select(e => e.Length).DefaultIfEmpty().Max();
         }
 
         // The migrated backup is compressed less, but never grows past its content.
@@ -47,10 +51,10 @@ internal static class DiskSpace
         var output = getDisk(outputDir);
         if (work is not null && output is not null && work.Disk == output.Disk && Math.Abs(work.Free - output.Free) < Drift)
         {
-            return Compare(workParent, work.Free, unpacked + packed);
+            return Compare(workParent, work.Free, unpacked + Math.Max(largest, packed));
         }
 
-        return (work is null ? null : Compare(workParent, work.Free, unpacked))
+        return (work is null ? null : Compare(workParent, work.Free, unpacked + largest))
             ?? (output is null ? null : Compare(outputDir, output.Free, packed));
 
         static string? Compare(string folder, long free, long needed)

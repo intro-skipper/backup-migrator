@@ -39,6 +39,41 @@ public class PathRewriterTests
         Assert.Equal(want, got);
     }
 
+    [Theory]
+    // Odd numbers, escapes and null rows stay as they are; -1 removes a row.
+    [InlineData("[ {\"a\":1.50,\"b\":638000000000000001},null,\"\\u00fc\",-1,[] ]", "[{\"a\":1.50,\"b\":638000000000000001},null,\"\u00fc\",[]]", 1)]
+    // Nothing to change: not even the layout.
+    [InlineData("[ 1, 2 ]", "[ 1, 2 ]", 0)]
+    [InlineData("[]", "[]", 0)]
+    // Damaged after a row that would change: the file must stay whole.
+    [InlineData("[-1,{\"a\":1},{\"a\"", null, 0)]
+    public void RewritesTablesRowByRow(string input, string? want, int changes)
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var file = Path.Combine(dir, "t.json");
+            File.WriteAllText(file, input);
+            Assert.True(JsonText.IsArray(file));
+            int Run() => JsonText.RewriteArray(file, row => row?.ToJsonString() == "-1" ? null : 0, CancellationToken.None);
+            if (want is null)
+            {
+                Assert.ThrowsAny<System.Text.Json.JsonException>(() => Run());
+            }
+            else
+            {
+                Assert.Equal(changes, Run());
+            }
+
+            Assert.Equal(want ?? input, File.ReadAllText(file));
+            Assert.Equal([file], Directory.GetFiles(dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     [Fact]
     public void UsesTargetSeparator()
     {

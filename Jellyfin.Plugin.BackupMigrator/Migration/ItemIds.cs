@@ -95,10 +95,8 @@ internal static class ItemIds
     /// <summary>Reads Id, Type, Path and Name of every row in a BaseItems.json export.</summary>
     public static List<BaseItemRow> ReadBaseItems(string file)
     {
-        using var stream = File.OpenRead(file);
-        using var doc = JsonDocument.Parse(stream);
         var rows = new List<BaseItemRow>();
-        foreach (var el in doc.RootElement.EnumerateArray())
+        foreach (var el in JsonText.ReadArray<JsonElement>(file))
         {
             rows.Add(new BaseItemRow(Str(el, "Id"), Str(el, "Type"), Str(el, "Path"), Str(el, "Name")));
         }

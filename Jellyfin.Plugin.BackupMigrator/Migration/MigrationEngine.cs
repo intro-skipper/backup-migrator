@@ -167,7 +167,7 @@ internal sealed class MigrationEngine
         foreach (var file in Collect(workDir, _pathFiles))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            RewriteContent(file, pathRewriter);
+            RewriteContent(file, pathRewriter, cancellationToken);
         }
 
         if (_unmatchedTotal > 0)
@@ -223,7 +223,7 @@ internal sealed class MigrationEngine
 
         if (ids.StaleIds.Count > 0)
         {
-            RemoveStaleRows(Path.Combine(workDir, "database"), ids.StaleIds);
+            RemoveStaleRows(Path.Combine(workDir, "database"), ids.StaleIds, cancellationToken);
         }
 
         _log.Info("Step 3: updating item IDs in files and file names");
@@ -234,7 +234,7 @@ internal sealed class MigrationEngine
         foreach (var file in Collect(workDir, _idFiles))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            RewriteContent(file, contentRewriter);
+            RewriteContent(file, contentRewriter, cancellationToken);
 
             // Only the part below the working folder is matched, so the folder's
             // own location can never be mistaken for an ID.
@@ -283,30 +283,28 @@ internal sealed class MigrationEngine
 
     // Removes leftover items with everything stored about them, so the current
     // item can take over the ID.
-    private void RemoveStaleRows(string databaseDir, HashSet<Guid> staleIds)
+    private void RemoveStaleRows(string databaseDir, HashSet<Guid> staleIds, CancellationToken cancellationToken)
     {
         string[] itemKeys = ["Id"];
         string[] referenceKeys = ["ItemId", "ParentItemId", "ParentId", "ChildId"];
         foreach (var file in Directory.EnumerateFiles(databaseDir, "*.json"))
         {
-            if (JsonText.Parse(File.ReadAllText(file)) is not JsonArray rows)
+            if (!JsonText.IsArray(file))
             {
                 continue;
             }
 
             var keys = Path.GetFileName(file) == "BaseItems.json" ? itemKeys : referenceKeys;
-            var removed = rows.RemoveAll(row => row is JsonObject obj && keys.Any(k =>
-                obj[k] is JsonValue v && v.TryGetValue<string>(out var s) && Guid.TryParse(s, out var id) && staleIds.Contains(id)));
-            if (removed > 0)
-            {
-                File.WriteAllText(file, JsonText.Serialize(rows));
-            }
+            JsonText.RewriteArray(file, row => row is JsonObject obj && keys.Any(k => IsStale(obj[k])) ? null : 0, cancellationToken);
         }
 
         _log.Info($"Removed {staleIds.Count} outdated item(s) from an earlier metadata folder.");
+
+        bool IsStale(JsonNode? node)
+            => node is JsonValue v && v.TryGetValue<string>(out var s) && Guid.TryParse(s, out var id) && staleIds.Contains(id);
     }
 
-    private void RewriteContent(string file, IStringRewriter rewriter)
+    private void RewriteContent(string file, IStringRewriter rewriter, CancellationToken cancellationToken)
     {
         var ext = Path.GetExtension(file).ToLowerInvariant();
         switch (ext)
@@ -326,6 +324,20 @@ internal sealed class MigrationEngine
                 if (rewriter.TryRewrite(trimmed, out var newLink))
                 {
                     File.WriteAllText(file, link.Replace(trimmed, newLink, StringComparison.Ordinal));
+                }
+
+                break;
+
+            // The database tables. Other files are small, and edited by hand, so they
+            // are read whole to keep their layout.
+            case ".json" when IsTable(file):
+                try
+                {
+                    JsonText.RewriteArray(file, row => JsonText.Rewrite(row, rewriter), cancellationToken);
+                }
+                catch (Exception e) when (e is JsonException or ArgumentException)
+                {
+                    _log.Warn($"Not valid JSON, left unchanged: {file} ({e.Message})");
                 }
 
                 break;
@@ -421,6 +433,9 @@ internal sealed class MigrationEngine
 
         return files;
     }
+
+    private static bool IsTable(string file)
+        => Path.GetFileName(Path.GetDirectoryName(file)) == "database" && JsonText.IsArray(file);
 
     private static bool Ext(string file, string ext) => file.EndsWith(ext, StringComparison.OrdinalIgnoreCase);
 
