@@ -77,7 +77,8 @@
                     <pre id="bmLog" style="max-height: 24em; overflow: auto; white-space: pre-wrap;"></pre>
                     <div id="bmResult" style="display: none;">
                         <p>Migrated backup: <strong id="bmOutputFile"></strong> (also listed under Dashboard → Backups).</p>
-                        <a is="emby-linkbutton" id="bmDownload" class="raised button-alt block emby-button" href="#">
+                        <!-- Without a target, the web client opens the link as one of its own pages. -->
+                        <a is="emby-linkbutton" id="bmDownload" class="raised button-alt block emby-button" href="#" target="_blank" rel="noopener">
                             <span>Download migrated backup</span>
                         </a>
                         <button is="emby-button" type="button" id="bmRestore" class="raised block">
