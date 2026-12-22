@@ -15,13 +15,24 @@
                     The original backup is kept.
                 </p>
                 <p>
-                    Change the <strong>new path</strong> of every folder that moves; rows left unchanged stay as they are.
+                    Change the <strong>new path</strong> of every folder that moves; rows left unchanged stay as they are,
+                    unless they lie inside another folder you move: then they follow it until you edit them.
+                    The data, config, cache and log directories differ between Docker images and native installs, so enter
+                    where the target keeps each of them.
                     To move to another machine, enter the paths as that machine sees them, then download the result and
                     restore it there (start the new server once first; a server that never started cannot restore). To stay on this server (for example after moving media to another disk), enter
                     paths that exist here and use <em>Restore into this server</em>.
                 </p>
 
                 <h3 class="sectionTitle">Path mappings</h3>
+                <p>This server looks like: <strong id="bmCurrent"></strong></p>
+                <div class="selectContainer">
+                    <label class="selectLabel" for="bmTarget">Target install</label>
+                    <select is="emby-select" id="bmTarget" class="emby-select-withcolor emby-select">
+                        <option value="">Custom</option>
+                    </select>
+                    <div class="fieldDescription">Fills in that install's default data, config, cache and log directories and its path style. Library folders are up to you.</div>
+                </div>
                 <div id="bmRows"></div>
                 <button is="emby-button" type="button" id="bmAddRow" class="raised button-alt">
                     <span>Add mapping</span>
@@ -78,7 +89,7 @@
                 let logIndex = 0;
                 let pollTimer = null;
 
-                function addRow(from, to) {
+                function addRow(from, to, label) {
                     const row = document.createElement('div');
                     row.className = 'bmRow';
                     row.style.cssText = 'display:flex;gap:1em;align-items:flex-end;margin-bottom:0.5em;';
@@ -88,8 +99,103 @@
                         '<button is="emby-button" type="button" class="paper-icon-button-light bmRemove" title="Remove"><span class="material-icons delete" aria-hidden="true"></span></button>';
                     row.querySelector('.bmFrom').value = from || '';
                     row.querySelector('.bmTo').value = to || '';
-                    row.querySelector('.bmRemove').addEventListener('click', () => row.remove());
+                    if (label) {
+                        row.querySelector('.inputLabel').textContent = label;
+                    }
+                    const refresh = () => {
+                        updateFollowers();
+                        showMatchingTarget();
+                    };
+                    row.querySelector('.bmFrom').addEventListener('input', refresh);
+                    row.querySelector('.bmTo').addEventListener('input', () => {
+                        row.dataset.follow = '';
+                        refresh();
+                    });
+                    row.querySelector('.bmRemove').addEventListener('click', () => {
+                        row.remove();
+                        refresh();
+                    });
                     rows.appendChild(row);
+                }
+
+                // Default directories per install type, by name.
+                let layouts = [];
+                const layoutPath = (layout, variable) => ({
+                    JELLYFIN_DATA_DIR: layout.Data,
+                    JELLYFIN_CONFIG_DIR: layout.Config,
+                    JELLYFIN_CACHE_DIR: layout.Cache,
+                    JELLYFIN_LOG_DIR: layout.Log
+                })[variable];
+
+                // The rows of the server's own directories. A directory used for
+                // two purposes goes where the first of them goes.
+                const serverRows = () => Array.from(rows.querySelectorAll('.bmRow')).filter(r => r.dataset.variable);
+
+                function applyTarget() {
+                    const target = layouts.find(l => l.Name === page.querySelector('#bmTarget').value);
+                    if (!target) {
+                        return;
+                    }
+                    page.querySelector('#bmSeparator').value = target.Separator;
+                    serverRows().forEach(r => {
+                        r.querySelector('.bmTo').value = layoutPath(target, r.dataset.variable);
+                    });
+                    rowsByDepth().filter(r => r.dataset.variable).forEach(r => {
+                        r.dataset.follow = r.querySelector('.bmTo').value === derivedTarget(r) ? '1' : '';
+                    });
+                    updateFollowers();
+                }
+
+                // Keeps the dropdown in step with the rows after a manual edit.
+                function showMatchingTarget() {
+                    const separator = page.querySelector('#bmSeparator').value;
+                    const own = serverRows();
+                    const match = layouts.find(l => own.length
+                        && l.Separator === separator
+                        && own.every(r => r.querySelector('.bmTo').value.trim() === layoutPath(l, r.dataset.variable)));
+                    page.querySelector('#bmTarget').value = match ? match.Name : '';
+                }
+
+                // Same length as the path, apart from trailing separators. A
+                // backslash is only a separator in Windows paths.
+                const isWindows = p => /^([a-z]:|\\)/i.test(p);
+                const slashes = p => (isWindows(p) ? p.replace(/\\/g, '/') : p).replace(/(.)\/+$/, '$1');
+
+                // Equal for two spellings of the same folder.
+                const key = p => isWindows(p) ? slashes(p).toLowerCase() : slashes(p);
+                const contains = (base, p) => key(p) === key(base) || key(p).startsWith(key(base).replace(/\/$/, '') + '/');
+
+                // Where the row's folder ends up through the innermost other row
+                // that contains it; unchanged when there is none.
+                function derivedTarget(row) {
+                    const from = row.querySelector('.bmFrom').value.trim();
+                    let parent = null;
+                    let parentFrom = '';
+                    rows.querySelectorAll('.bmRow').forEach(other => {
+                        const base = slashes(other.querySelector('.bmFrom').value.trim());
+                        if (other !== row && base.length > parentFrom.length && contains(base, from) && key(from) !== key(base)) {
+                            parent = other;
+                            parentFrom = base;
+                        }
+                    });
+                    const target = parent && parent.querySelector('.bmTo').value.trim();
+                    if (!target || target === parent.querySelector('.bmFrom').value.trim()) {
+                        return from;
+                    }
+                    const rest = slashes(from).slice(parentFrom.replace(/\/$/, '').length);
+                    return (slashes(target).replace(/\/$/, '') + rest).replace(/\//g, page.querySelector('#bmSeparator').value);
+                }
+
+                // Outer folders first, so nested ones see their final target.
+                function rowsByDepth() {
+                    const length = r => slashes(r.querySelector('.bmFrom').value.trim()).length;
+                    return Array.from(rows.querySelectorAll('.bmRow')).sort((a, b) => length(a) - length(b));
+                }
+
+                function updateFollowers() {
+                    rowsByDepth().filter(r => r.dataset.follow).forEach(r => {
+                        r.querySelector('.bmTo').value = derivedTarget(r);
+                    });
                 }
 
                 function readMappings() {
@@ -101,20 +207,55 @@
                 async function loadSuggestions() {
                     const s = await ApiClient.getJSON(ApiClient.getUrl('BackupMigrator/Suggestions'));
                     rows.innerHTML = '';
-                    if (s.SavedMappings.length) {
-                        s.SavedMappings.forEach(m => addRow(m.From, m.To));
-                    } else {
-                        // Every row starts mapped onto itself; the user edits what moves.
-                        addRow(s.ProgramDataPath, s.ProgramDataPath);
-                        const seen = new Set();
-                        s.Libraries.forEach(l => {
-                            if (!seen.has(l.Path)) {
-                                seen.add(l.Path);
-                                addRow(l.Path, l.Path);
-                            }
-                        });
-                    }
                     page.querySelector('#bmSeparator').value = s.TargetPathSeparator || '/';
+
+                    page.querySelector('#bmCurrent').textContent = s.CurrentInstall;
+                    layouts = s.InstallLayouts;
+                    const target = page.querySelector('#bmTarget');
+                    target.length = 1; // keep "Custom"
+                    layouts.forEach(l => target.add(new Option(l.Name, l.Name)));
+
+                    // One row per folder; two server directories can be the same one.
+                    const labels = new Map();
+                    s.ServerFolders.forEach(f => {
+                        const label = f.Name + ' directory (' + f.EnvironmentVariable + ')';
+                        const k = key(f.Path);
+                        labels.set(k, labels.has(k) ? labels.get(k) + ', ' + label : label);
+                    });
+                    const current = [...s.ServerFolders.map(f => f.Path), ...s.Libraries.map(l => l.Path), ...s.OtherFolders];
+
+                    // A saved mapping is done when its target is in use and nothing
+                    // is left at its source; applying it again could move a folder twice.
+                    const isDone = m => key(m.From) !== key(m.To)
+                        && current.some(f => contains(m.To, f))
+                        && current.every(f => contains(m.To, f) || !contains(m.From, f));
+                    const pending = s.SavedMappings.filter(m => !isDone(m));
+                    const saved = new Map(pending.map(m => [key(m.From), m.To]));
+
+                    const folders = new Map();
+                    [...current, ...pending.map(m => m.From)].forEach(f => {
+                        if (!folders.has(key(f))) {
+                            folders.set(key(f), f);
+                        }
+                    });
+                    folders.forEach((f, k) => {
+                        addRow(f, saved.has(k) ? saved.get(k) : f, labels.get(k));
+                        const own = s.ServerFolders.find(d => key(d.Path) === k);
+                        rows.lastElementChild.dataset.variable = own ? own.EnvironmentVariable : '';
+                    });
+
+                    // New rows follow the folder around them, and so do saved ones
+                    // that were not given a target of their own.
+                    rowsByDepth().forEach(r => {
+                        const from = r.querySelector('.bmFrom').value;
+                        const to = r.querySelector('.bmTo');
+                        const derived = derivedTarget(r);
+                        if (!saved.has(key(from)) || to.value === derived) {
+                            r.dataset.follow = '1';
+                            to.value = derived;
+                        }
+                    });
+                    showMatchingTarget();
                 }
 
                 function showStatus(status) {
@@ -219,6 +360,11 @@
                 }
 
                 page.querySelector('#bmAddRow').addEventListener('click', () => addRow('', ''));
+                page.querySelector('#bmSeparator').addEventListener('change', () => {
+                    updateFollowers();
+                    showMatchingTarget();
+                });
+                page.querySelector('#bmTarget').addEventListener('change', applyTarget);
                 page.querySelector('#bmStart').addEventListener('click', start);
                 page.querySelector('#bmRestore').addEventListener('click', restore);
 

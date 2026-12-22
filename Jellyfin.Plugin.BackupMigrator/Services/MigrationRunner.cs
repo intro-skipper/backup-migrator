@@ -12,7 +12,7 @@ public sealed class MigrationRequest
 {
     public PathMapping[] Mappings { get; set; } = [];
 
-    public string TargetPathSeparator { get; set; } = "/";
+    public string TargetPathSeparator { get; set; } = Path.DirectorySeparatorChar.ToString();
 
     public bool ResetEncodingSettings { get; set; } = true;
 
@@ -76,6 +76,13 @@ public sealed class MigrationRunner : IMigrationLog
         }
     }
 
+    /// <summary>
+    /// Returns the folder a backup is unpacked into. It is not in the cache folder:
+    /// Jellyfin's daily cleanup deletes files older than 30 days there, and
+    /// unpacked files keep their dates.
+    /// </summary>
+    public static string GetWorkDir(IApplicationPaths paths) => Path.Combine(paths.DataPath, "backup-migrator");
+
     public MigrationStatus GetStatus(int since)
     {
         lock (_lock)
@@ -110,6 +117,15 @@ public sealed class MigrationRunner : IMigrationLog
             TargetPathSeparator = request.TargetPathSeparator,
             ResetEncodingSettings = request.ResetEncodingSettings,
             ResetNetworkSettings = request.ResetNetworkSettings,
+            ExcludedItemData = new (bool Included, string Name)[]
+                {
+                    (request.IncludeMetadata, "metadata"),
+                    (request.IncludeSubtitles, "subtitles"),
+                    (request.IncludeTrickplay, "trickplay images"),
+                }
+                .Where(d => !d.Included)
+                .Select(d => d.Name)
+                .ToArray(),
         };
         if (settings.Validate() is { } error)
         {
@@ -129,7 +145,11 @@ public sealed class MigrationRunner : IMigrationLog
             _error = null;
         }
 
-        SaveSettings(request);
+        SaveSettings(c =>
+        {
+            c.Mappings = request.Mappings.Select(m => new SavedMapping { From = m.From, To = m.To }).ToArray();
+            c.TargetPathSeparator = request.TargetPathSeparator;
+        });
         _ = Task.Run(() => RunAsync(settings, request));
         return null;
     }
@@ -145,6 +165,9 @@ public sealed class MigrationRunner : IMigrationLog
 
         Info($"Restoring {Path.GetFileName(output)} and restarting the server.");
         _backupService.ScheduleRestoreAndRestartServer(output);
+
+        // The folders move now; offering the same mappings again could move them twice.
+        SaveSettings(c => c.Mappings = []);
         return null;
     }
 
@@ -162,7 +185,7 @@ public sealed class MigrationRunner : IMigrationLog
 
     private async Task RunAsync(MigrationSettings settings, MigrationRequest request)
     {
-        var workDir = Path.Combine(_paths.CachePath, "backup-migrator");
+        var workDir = GetWorkDir(_paths);
         try
         {
             Info("Creating a full system backup. This can take a while.");
@@ -186,11 +209,7 @@ public sealed class MigrationRunner : IMigrationLog
                 _state = "Succeeded";
             }
 
-            if (Plugin.Instance is { } plugin)
-            {
-                plugin.Configuration.LastOutputPath = output;
-                plugin.SaveConfiguration();
-            }
+            SaveSettings(c => c.LastOutputPath = output);
         }
         catch (Exception e)
         {
@@ -226,16 +245,23 @@ public sealed class MigrationRunner : IMigrationLog
         }
     }
 
-    private static void SaveSettings(MigrationRequest request)
+    // The settings are only a convenience, so a failure to save them must not
+    // stop a run.
+    private void SaveSettings(Action<PluginConfiguration> change)
     {
-        var plugin = Plugin.Instance;
-        if (plugin is null)
+        if (Plugin.Instance is not { } plugin)
         {
             return;
         }
 
-        plugin.Configuration.Mappings = request.Mappings.Select(m => new SavedMapping { From = m.From, To = m.To }).ToArray();
-        plugin.Configuration.TargetPathSeparator = request.TargetPathSeparator;
-        plugin.SaveConfiguration();
+        try
+        {
+            change(plugin.Configuration);
+            plugin.SaveConfiguration();
+        }
+        catch (Exception e)
+        {
+            Warn($"Could not save the plugin settings: {e.Message}");
+        }
     }
 }

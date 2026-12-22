@@ -67,6 +67,32 @@ public class MigrationEngineTests
     }
 
     [Fact]
+    public void MigratesCustomMetadataFolderAndJsonConfig()
+    {
+        const string Person = "MediaBrowser.Controller.Entities.Person";
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        var oldId = ItemIds.JellyfinItemId(Person, "/meta/People/A/Al", "/config", false);
+        var newId = ItemIds.JellyfinItemId(Person, "/newmeta/People/A/Al", "/config", false);
+        WriteFile(
+            Path.Combine(dir, "database", "BaseItems.json"),
+            $"[{{\"Id\":\"{GuidAggregateRoot}\",\"Type\":\"{TypeAggregate}\",\"Path\":\"/config/root\"}},"
+            + $"{{\"Id\":\"{oldId}\",\"Type\":\"{Person}\",\"Path\":\"%MetadataPath%/People/A/Al\"}}]");
+        WriteFile(Path.Combine(dir, "database", "UserData.json"), $"[{{\"ItemId\":\"{oldId}\"}}]");
+        WriteFile(Path.Combine(dir, "config", "system.xml"), "<ServerConfiguration><MetadataPath>/meta</MetadataPath></ServerConfiguration>");
+        WriteFile(Path.Combine(dir, "config", "logging.json"), "{\n  \"path\": \"/logs/x.log\"\n}");
+
+        var settings = new MigrationSettings { Mappings = [new("/meta", "/newmeta"), new("/logs", "/newlogs")] };
+        new MigrationEngine(settings, NullMigrationLog.Instance).MigrateFolder(dir, CancellationToken.None);
+
+        Assert.Equal($"[{{\"ItemId\":\"{newId}\"}}]", File.ReadAllText(Path.Combine(dir, "database", "UserData.json")));
+        Assert.Contains(newId.ToString(), File.ReadAllText(Path.Combine(dir, "database", "BaseItems.json")), StringComparison.Ordinal);
+        Assert.Contains("<MetadataPath>/newmeta</MetadataPath>", File.ReadAllText(Path.Combine(dir, "config", "system.xml")), StringComparison.Ordinal);
+        var logging = File.ReadAllText(Path.Combine(dir, "config", "logging.json"));
+        Assert.Contains("/newlogs/x.log", logging, StringComparison.Ordinal);
+        Assert.Contains('\n', logging);
+    }
+
+    [Fact]
     public void SwappedLibrariesKeepTheirFiles()
     {
         // Each movie's new path is the other's old path, so each new ID is the
@@ -92,6 +118,118 @@ public class MigrationEngineTests
         // Movie A now lives at B's old path, so it has B's old ID, and its poster moved with it.
         Assert.Equal("A", File.ReadAllText(Path.Combine(dir, "metadata", "library", b[..2], b, "poster.jpg")));
         Assert.Equal("B", File.ReadAllText(Path.Combine(dir, "metadata", "library", a[..2], a, "poster.jpg")));
+    }
+
+    [Fact]
+    public void ReplacesLeftoverFilesAndWarnsAboutExcludedData()
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        var oldId = ItemIds.JellyfinItemId(TypeMovie, "/mnt/b/Up.mkv", string.Empty, false);
+        var o = oldId.ToString("N");
+        var n = ItemIds.JellyfinItemId(TypeMovie, "/mnt/a/Up.mkv", string.Empty, false).ToString("N");
+        WriteFile(Path.Combine(dir, "database", "BaseItems.json"), $"[{{\"Id\":\"{oldId}\",\"Type\":\"{TypeMovie}\",\"Path\":\"/mnt/b/Up.mkv\"}}]");
+        WriteFile(Path.Combine(dir, "metadata", "library", o[..2], o, "poster.jpg"), "current");
+        WriteFile(Path.Combine(dir, "metadata", "library", n[..2], n, "poster.jpg"), "leftover");
+
+        var log = new ListLog();
+        var settings = new MigrationSettings { Mappings = [new("/mnt/b", "/mnt/a")], ExcludedItemData = ["trickplay images"] };
+        new MigrationEngine(settings, log).MigrateFolder(dir, CancellationToken.None);
+
+        Assert.Equal("current", File.ReadAllText(Path.Combine(dir, "metadata", "library", n[..2], n, "poster.jpg")));
+        Assert.Contains(log.Lines, l => l.Contains("trickplay images", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void MovesLibraryOutOfTheDataDirectory()
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        var oldId = ItemIds.JellyfinItemId(TypeMovie, "/config/data/rec/a.ts", "/config", false);
+        var newId = ItemIds.JellyfinItemId(TypeMovie, "/media/rec/a.ts", "/config", false);
+        WriteFile(
+            Path.Combine(dir, "database", "BaseItems.json"),
+            $"[{{\"Id\":\"{GuidAggregateRoot}\",\"Type\":\"{TypeAggregate}\",\"Path\":\"/config/root\"}},"
+            + $"{{\"Id\":\"{oldId}\",\"Type\":\"{TypeMovie}\",\"Path\":\"%AppDataPath%/rec/a.ts\"}}]");
+        WriteFile(Path.Combine(dir, "root", "default", "Rec", "rec.mblink"), "%AppDataPath%/rec");
+
+        var settings = new MigrationSettings { Mappings = [new("/config", "/config"), new("/config/data/rec", "/media/rec")] };
+        new MigrationEngine(settings, NullMigrationLog.Instance).MigrateFolder(dir, CancellationToken.None);
+
+        var items = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "database", "BaseItems.json")))!.AsArray();
+        Assert.Equal("/media/rec/a.ts", (string?)items[1]!["Path"]);
+        Assert.Equal(newId.ToString(), (string?)items[1]!["Id"]);
+        Assert.Equal("/media/rec", File.ReadAllText(Path.Combine(dir, "root", "default", "Rec", "rec.mblink")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OutdatedMetadataItemsGiveWay(bool staleFirst)
+    {
+        // The metadata folder was /meta0 once and is moved back there.
+        const string Person = "MediaBrowser.Controller.Entities.Person";
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        var staleId = ItemIds.JellyfinItemId(Person, "/meta0/People/A/Al", "/config", true);
+        var currentId = ItemIds.JellyfinItemId(Person, "/meta1/People/A/Al", "/config", true);
+        string Item(Guid id, string name) => $"{{\"Id\":\"{id}\",\"Type\":\"{Person}\",\"Path\":\"%MetadataPath%/People/A/Al\",\"Name\":\"{name}\"}}";
+        var (first, second) = staleFirst ? (Item(staleId, "stale"), Item(currentId, "current")) : (Item(currentId, "current"), Item(staleId, "stale"));
+        WriteFile(
+            Path.Combine(dir, "database", "BaseItems.json"),
+            $"[{{\"Id\":\"{GuidAggregateRoot}\",\"Type\":\"{TypeAggregate}\",\"Path\":\"/config/root\"}},{first},{second}]");
+        WriteFile(Path.Combine(dir, "database", "UserData.json"), $"[{{\"ItemId\":\"{staleId}\",\"N\":0}},{{\"ItemId\":\"{currentId}\",\"N\":1}}]");
+        WriteFile(Path.Combine(dir, "config", "system.xml"), "<ServerConfiguration><MetadataPath>/meta1</MetadataPath></ServerConfiguration>");
+
+        var settings = new MigrationSettings { Mappings = [new("/meta1", "/meta0")] };
+        new MigrationEngine(settings, NullMigrationLog.Instance).MigrateFolder(dir, CancellationToken.None);
+
+        var items = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "database", "BaseItems.json")))!.AsArray();
+        Assert.Equal(2, items.Count);
+        Assert.Equal("current", (string?)items[1]!["Name"]);
+        Assert.Equal(staleId.ToString(), (string?)items[1]!["Id"]);
+        Assert.Equal($"[{{\"ItemId\":\"{staleId}\",\"N\":1}}]", File.ReadAllText(Path.Combine(dir, "database", "UserData.json")));
+    }
+
+    [Fact]
+    public void ReadOnlyFilesAndBackslashNamesSurviveOnUnix()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // Unix permissions and file names
+        }
+
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        var input = Path.Combine(dir, "in.zip");
+        var output = Path.Combine(dir, "out.zip");
+        var id = ItemIds.JellyfinItemId(TypeMovie, "/old/Up.mkv", string.Empty, false);
+        var o = id.ToString("N");
+        var n = ItemIds.JellyfinItemId(TypeMovie, "/new/Up.mkv", string.Empty, false).ToString("N");
+        WriteZip(input, new()
+        {
+            ["manifest.json"] = "{}",
+            ["Database/BaseItems.json"] = $"[{{\"Id\":\"{id}\",\"Type\":\"{TypeMovie}\",\"Path\":\"/old/Up.mkv\"}}]",
+            [$"Data/metadata/library/{o[..2]}/{o}/a\\b.nfo"] = "<p>/old/x</p>",
+        });
+        using (var zip = ZipFile.Open(input, ZipArchiveMode.Update))
+        {
+            foreach (var entry in zip.Entries)
+            {
+                entry.ExternalAttributes = Convert.ToInt32("100444", 8) << 16;
+            }
+        }
+
+        var settings = new MigrationSettings { Mappings = [new("/old", "/new")] };
+        new MigrationEngine(settings, NullMigrationLog.Instance).Run(input, Path.Combine(dir, "work"), output, CancellationToken.None);
+
+        Assert.Equal("<p>/new/x</p>", ReadZip(output)[$"Data/metadata/library/{n[..2]}/{n}/a\\b.nfo"]);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(Path.Combine(dir, "work")));
+    }
+
+    private sealed class ListLog : IMigrationLog
+    {
+        public List<string> Lines { get; } = [];
+
+        public void Info(string message) => Lines.Add(message);
+
+        public void Warn(string message) => Lines.Add(message);
     }
 
     private static string Json(string s) => JsonValue.Create(s).ToJsonString();

@@ -43,12 +43,21 @@ internal static class BackupArchive
             Directory.Delete(workDir, true);
         }
 
-        Directory.CreateDirectory(workDir);
+        // The folder holds the unpacked database with password hashes and tokens.
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(workDir);
+        }
+        else
+        {
+            Directory.CreateDirectory(workDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
         var root = Path.GetFullPath(workDir) + Path.DirectorySeparatorChar;
 
         foreach (var entry in zip.Entries)
         {
-            var name = entry.FullName.Replace('\\', '/');
+            var name = entry.FullName.Replace(Path.DirectorySeparatorChar, '/');
             if (name == ManifestName || name.EndsWith('/'))
             {
                 continue;
@@ -71,6 +80,12 @@ internal static class BackupArchive
 
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             entry.ExtractToFile(target, overwrite: false);
+            if (!OperatingSystem.IsWindows())
+            {
+                // Extracting applies the permissions from the archive; a read-only
+                // file could not be rewritten.
+                File.SetUnixFileMode(target, File.GetUnixFileMode(target) | UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
         }
 
         return manifest;
@@ -108,7 +123,7 @@ internal static class BackupArchive
 
                     foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
                     {
-                        var rel = Path.GetRelativePath(dir, file).Replace('\\', '/');
+                        var rel = Path.GetRelativePath(dir, file).Replace(Path.DirectorySeparatorChar, '/');
                         zip.CreateEntryFromFile(file, prefix + rel, CompressionLevel.Fastest);
                     }
                 }

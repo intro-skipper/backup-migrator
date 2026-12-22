@@ -1,8 +1,10 @@
 using System.Net.Mime;
 using Jellyfin.Plugin.BackupMigrator.Services;
 using MediaBrowser.Common.Api;
-using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.LiveTv;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -12,11 +14,23 @@ namespace Jellyfin.Plugin.BackupMigrator.Api;
 /// <summary>Library folders and saved settings for pre-filling the mapping table.</summary>
 public sealed class SuggestionsDto
 {
-    /// <summary>Gets this server's data directory (ProgramDataPath).</summary>
-    public required string ProgramDataPath { get; init; }
+    /// <summary>Gets this server's data, config, cache and log directories.</summary>
+    public required IReadOnlyList<ServerFolderDto> ServerFolders { get; init; }
+
+    /// <summary>Gets a guess at how this server was installed.</summary>
+    public required string CurrentInstall { get; init; }
+
+    /// <summary>Gets the default directories of the known install types.</summary>
+    public required IReadOnlyList<InstallLayout> InstallLayouts { get; init; }
 
     /// <summary>Gets every library folder.</summary>
     public required IReadOnlyList<LibraryFolderDto> Libraries { get; init; }
+
+    /// <summary>
+    /// Gets the metadata and recording folders that lie outside the server and
+    /// library folders.
+    /// </summary>
+    public required IReadOnlyList<string> OtherFolders { get; init; }
 
     /// <summary>Gets the mappings from the last run.</summary>
     public required IReadOnlyList<Migration.PathMapping> SavedMappings { get; init; }
@@ -24,6 +38,12 @@ public sealed class SuggestionsDto
     /// <summary>Gets the separator from the last run.</summary>
     public required string TargetPathSeparator { get; init; }
 }
+
+/// <summary>One of the directories the server was started with.</summary>
+/// <param name="Name">What the directory holds.</param>
+/// <param name="EnvironmentVariable">The variable that sets it on the target.</param>
+/// <param name="Path">The directory in use.</param>
+public sealed record ServerFolderDto(string Name, string EnvironmentVariable, string Path);
 
 /// <summary>One folder of a library.</summary>
 /// <param name="Library">The library name.</param>
@@ -39,13 +59,15 @@ public class BackupMigratorController : ControllerBase
 {
     private readonly MigrationRunner _runner;
     private readonly ILibraryManager _libraryManager;
-    private readonly IApplicationPaths _paths;
+    private readonly IServerApplicationPaths _paths;
+    private readonly IServerConfigurationManager _config;
 
-    public BackupMigratorController(MigrationRunner runner, ILibraryManager libraryManager, IApplicationPaths paths)
+    public BackupMigratorController(MigrationRunner runner, ILibraryManager libraryManager, IServerApplicationPaths paths, IServerConfigurationManager config)
     {
         _runner = runner;
         _libraryManager = libraryManager;
         _paths = paths;
+        _config = config;
     }
 
     /// <summary>Returns the paths to offer as mapping sources.</summary>
@@ -55,13 +77,37 @@ public class BackupMigratorController : ControllerBase
         var libraries = _libraryManager.GetVirtualFolders()
             .SelectMany(f => (f.Locations ?? []).Select(l => new LibraryFolderDto(f.Name, l)))
             .ToList();
+
+        // The directories in use, however they were set: command line, environment
+        // variable, system.xml (cache) or default. They are listed even when nested,
+        // because the target may keep them apart (Docker: /config/config, Debian:
+        // /etc/jellyfin).
+        ServerFolderDto[] serverFolders =
+        [
+            new("Data", "JELLYFIN_DATA_DIR", _paths.ProgramDataPath),
+            new("Config", "JELLYFIN_CONFIG_DIR", _paths.ConfigurationDirectoryPath),
+            new("Cache", "JELLYFIN_CACHE_DIR", _paths.CachePath),
+            new("Log", "JELLYFIN_LOG_DIR", _paths.LogDirectoryPath),
+        ];
+        var liveTv = _config.GetConfiguration("livetv") as LiveTvOptions;
+        var otherFolders = Migration.PathUtil.Uncovered(
+            [
+                _paths.InternalMetadataPath,
+                liveTv?.RecordingPath,
+                liveTv?.MovieRecordingPath,
+                liveTv?.SeriesRecordingPath,
+            ],
+            libraries.Select(l => l.Path).Concat(serverFolders.Select(f => f.Path)));
         var config = Plugin.Instance?.Configuration;
         return new SuggestionsDto
         {
-            ProgramDataPath = _paths.ProgramDataPath,
+            ServerFolders = serverFolders,
+            CurrentInstall = InstallLayout.GuessCurrent(_paths.ProgramDataPath, _paths.ConfigurationDirectoryPath),
+            InstallLayouts = InstallLayout.All,
             Libraries = libraries,
+            OtherFolders = otherFolders,
             SavedMappings = config?.Mappings.Select(m => new Migration.PathMapping(m.From, m.To)).ToList() ?? [],
-            TargetPathSeparator = config?.TargetPathSeparator ?? "/",
+            TargetPathSeparator = config?.TargetPathSeparator ?? Path.DirectorySeparatorChar.ToString(),
         };
     }
 

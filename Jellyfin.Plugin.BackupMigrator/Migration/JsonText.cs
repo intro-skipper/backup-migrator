@@ -22,9 +22,12 @@ internal static class JsonText
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    private static readonly JsonSerializerOptions _indentedOptions = new(_writeOptions) { WriteIndented = true };
+
     public static JsonNode? Parse(string text) => JsonNode.Parse(text);
 
-    public static string Serialize(JsonNode? node) => node?.ToJsonString(_writeOptions) ?? "null";
+    public static string Serialize(JsonNode? node, bool indented = false)
+        => node?.ToJsonString(indented ? _indentedOptions : _writeOptions) ?? "null";
 
     /// <summary>
     /// Applies <paramref name="rewriter"/> to every string value in the tree and
@@ -89,13 +92,16 @@ internal static class JsonText
         try
         {
             inner = Parse(t);
+
+            // Repeated property names only surface when an object is first read.
+            modified = Rewrite(inner, rewriter);
         }
         catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
         {
+            modified = 0;
             return false;
         }
 
-        modified = Rewrite(inner, rewriter);
         if (modified > 0)
         {
             result = Serialize(inner);

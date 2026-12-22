@@ -6,12 +6,15 @@ backup to restore — on another machine, or into this server.
 
 ## What it changes
 
-- Every stored path (database export, `config/**/*.xml`, library `options.xml`
+- Every stored path (database export, XML and JSON files in `config`, library `options.xml`
   and `.mblink` files, NFO metadata, collection and playlist XML), including
   paths inside JSON held in database columns.
 - Item IDs that Jellyfin derives from paths. They are recomputed exactly like
   `LibraryManager.GetNewItemIdInternal`; IDs derived from anything else are left
   alone, and the run stops if two items would end up with one ID.
+  This includes people, studios, genres and artists when a custom metadata folder
+  outside the data directory moves.
+- Keys that contain such an ID, such as the watch data keys of episodes.
 - Metadata files and folders named after a changed ID. Renames go through a
   temporary name first, so swapping two libraries' paths is safe.
 - Optionally drops `config/encoding.xml` (machine-specific transcoding settings)
@@ -19,13 +22,41 @@ backup to restore — on another machine, or into this server.
   Jellyfin recreates both with defaults.
 
 `%AppDataPath%` and `%MetadataPath%` paths are resolved by Jellyfin itself and
-stay as they are.
+stay as they are, unless a folder inside them (such as a library in the data
+directory) has a mapping of its own.
+
+## What it does not change
+
+- **Not in Jellyfin's backup**, so copy or set up again yourself: plugins and
+  their settings (`plugins/`), Live TV timers (`data/livetv/*.json`) and an
+  uploaded splash screen (`data/splashscreen-upload.*`). Extracted attachments
+  are missing too, but Jellyfin recreates them.
+- **Custom metadata folder:** Jellyfin restores metadata files into the metadata
+  folder in use *before* the restore. If the migrated backup configures another
+  one, move the files there afterwards; the log names the folder.
+- **Local M3U tuner files:** Live TV channel IDs contain a hash of the file's
+  path. If the file moves, Jellyfin will probably create the channels again
+  without their favourites.
 
 ## Using it
 
 1. Install the plugin and open **Dashboard → Plugins → Backup Migrator**.
-2. The table lists the data directory and every library folder, each mapped onto
-   itself. Change the new path of whatever moves and pick the target's path style.
+2. The table lists the server's data, config, cache and log directories, every
+   library folder, and metadata and recording folders kept elsewhere. Change the
+   new path of whatever moves and pick the target's path style. A folder inside
+   another one follows it until you edit it. New paths must be absolute and in the
+   target's path style.
+
+   The server directories differ between installs. The plugin detects the ones in
+   use here and shows which install type they look like (a guess). **Target install** fills in the target's defaults, which you can
+   still edit:
+
+   | | Official Docker image | linuxserver.io image | Debian/Ubuntu package | Windows installer |
+   |---|---|---|---|---|
+   | `JELLYFIN_DATA_DIR` | `/config` | `/config/data` | `/var/lib/jellyfin` | `C:\ProgramData\Jellyfin\Server` |
+   | `JELLYFIN_CONFIG_DIR` | `/config/config` | `/config` | `/etc/jellyfin` | `C:\ProgramData\Jellyfin\Server\config` |
+   | `JELLYFIN_CACHE_DIR` | `/cache` | `/config/cache` | `/var/cache/jellyfin` | `C:\ProgramData\Jellyfin\Server\cache` |
+   | `JELLYFIN_LOG_DIR` | `/config/log` | `/config/log` | `/var/log/jellyfin` | `C:\ProgramData\Jellyfin\Server\log` |
 3. **Create backup and migrate**. The original backup and
    `jellyfin-backup-<date>-migrated.zip` both end up in the backup folder (and in
    Dashboard → Backups).
@@ -53,7 +84,7 @@ All endpoints need an administrator.
 
 | Method | Path | |
 |---|---|---|
-| GET | `/BackupMigrator/Suggestions` | Data directory, library folders, last mappings |
+| GET | `/BackupMigrator/Suggestions` | Server directories, guessed install type, library and other folders, last mappings |
 | POST | `/BackupMigrator/Start` | Start backup + migration |
 | GET | `/BackupMigrator/Status?since=n` | State and log lines from index `n` |
 | GET | `/BackupMigrator/Download` | The migrated backup |

@@ -65,6 +65,48 @@ public class XmlTextRewriterTests
         }
     }
 
+    [Theory]
+    [InlineData("iso-8859-1")]
+    [InlineData("windows-1252")]
+    public void KeepsTheDeclaredEncoding(string name)
+    {
+        var rewriter = new RootPathRewriter([new("/old", "/ne\u0142")], "/");
+        var file = Path.Combine(Directory.CreateTempSubdirectory().FullName, "movie.nfo");
+        File.WriteAllBytes(file, Encoding.Latin1.GetBytes($"<?xml version=\"1.0\" encoding=\"{name}\"?><m><t>Am\u00e9lie</t><p>/old/\u00e9</p></m>"));
+
+        Assert.Equal(1, XmlTextRewriter.RewriteFile(file, rewriter));
+
+        // The new path has a character that the encoding lacks.
+        Assert.Equal(
+            $"<?xml version=\"1.0\" encoding=\"{name}\"?><m><t>Am\u00e9lie</t><p>/ne&#322;/\u00e9</p></m>",
+            Encoding.Latin1.GetString(File.ReadAllBytes(file)));
+    }
+
+    [Theory]
+    [InlineData("/old/x", -1)]
+    [InlineData("/other/x", 0)]
+    public void LeavesFilesInAnotherEncodingUnchanged(string path, int want)
+    {
+        var rewriter = new RootPathRewriter([new("/old", "/new")], "/");
+        var file = Path.Combine(Directory.CreateTempSubdirectory().FullName, "movie.nfo");
+        var bytes = Encoding.Latin1.GetBytes($"<m><t>Am\u00e9lie</t><p>{path}</p></m>");
+        File.WriteAllBytes(file, bytes);
+
+        Assert.Equal(want, XmlTextRewriter.RewriteFile(file, rewriter));
+        Assert.Equal(bytes, File.ReadAllBytes(file));
+    }
+
+    [Fact]
+    public void IgnoresAWrongUtf16Declaration()
+    {
+        var rewriter = new RootPathRewriter([new("/old", "/new")], "/");
+        var file = Path.Combine(Directory.CreateTempSubdirectory().FullName, "movie.nfo");
+        File.WriteAllText(file, "<?xml version=\"1.0\" encoding=\"utf-16\"?><p>/old/\u00e9</p>");
+
+        Assert.Equal(1, XmlTextRewriter.RewriteFile(file, rewriter));
+        Assert.Contains("<p>/new/\u00e9</p>", File.ReadAllText(file), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void RefusesMalformedXml()
     {

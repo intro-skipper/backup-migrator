@@ -95,6 +95,83 @@ public class ItemIdsTests
     }
 
     [Theory]
+    // A metadata folder outside the data directory takes part in the ID.
+    [InlineData("/meta", "/newmeta", "%MetadataPath%/People/A/Al", "%MetadataPath%/People/A/Al", "/meta/People/A/Al", "/newmeta/People/A/Al")]
+    [InlineData("/meta", @"E:\Meta", "%MetadataPath%/People/A/Al", @"%MetadataPath%\People\A\Al", "/meta/People/A/Al", @"E:\Meta\People\A\Al")]
+    // A trailing separator in the setting ends up in the placeholder.
+    [InlineData("/meta/", "/newmeta/", "%MetadataPath%People/A/Al", "%MetadataPath%People/A/Al", "/meta/People/A/Al", "/newmeta/People/A/Al")]
+    // The default folder lies in the data directory: moving that changes nothing.
+    [InlineData("", "", "%MetadataPath%/People/A/Al", "%MetadataPath%/People/A/Al", "/config/metadata/People/A/Al", "/new/metadata/People/A/Al")]
+    [InlineData("", "/newmeta", "%MetadataPath%/People/A/Al", "%MetadataPath%/People/A/Al", "/config/metadata/People/A/Al", "/newmeta/People/A/Al")]
+    public void MetadataItemIdsFollowTheMetadataFolder(
+        string oldMeta, string newMeta, string oldStored, string newStored, string oldFull, string newFull)
+    {
+        const string Person = "MediaBrowser.Controller.Entities.Person";
+        var oldId = ItemIds.JellyfinItemId(Person, oldFull, "/config", true);
+        var newId = ItemIds.JellyfinItemId(Person, newFull, "/new", true);
+
+        var maps = ItemIds.ComputeIdMaps(
+            [new(GuidAggregateRoot, TypeAggregate, "/config/root"), new(oldId.ToString(), Person, oldStored)],
+            [new(GuidAggregateRoot, TypeAggregate, "/new/root"), new(oldId.ToString(), Person, newStored)],
+            NullMigrationLog.Instance,
+            oldMeta,
+            newMeta);
+
+        Assert.Equal(newId, maps.GuidDashed.TryGetValue(oldId.ToString(), out var mapped) ? Guid.Parse(mapped) : oldId);
+    }
+
+    [Theory]
+    [InlineData("_namedview_livetv")]
+    [InlineData("_namedview_Live TV")]
+    public void NamedViewIdsFollowTheMetadataFolder(string suffix)
+    {
+        var oldId = ItemIds.JellyfinItemId(ItemIds.UserViewType, "/meta/views/livetv" + suffix, "/config", false);
+        var newId = ItemIds.JellyfinItemId(ItemIds.UserViewType, "/newmeta/views/livetv" + suffix, "/config", false);
+        BaseItemRow[] rows = [new(oldId.ToString(), ItemIds.UserViewType, "%MetadataPath%/views/livetv", "Live TV")];
+
+        var maps = ItemIds.ComputeIdMaps(rows, rows, NullMigrationLog.Instance, "/meta", "/newmeta");
+
+        Assert.Equal(newId.ToString(), maps.GuidDashed[oldId.ToString()]);
+    }
+
+    [Fact]
+    public void LowerCasePathsKeepCaseSensitiveIds()
+    {
+        // Both key variants match a lower-case path; the case-sensitive one wins.
+        var oldId = ItemIds.JellyfinItemId(TypeMovie, "/old/up.mkv", string.Empty, false);
+        var newId = ItemIds.JellyfinItemId(TypeMovie, "/New/up.mkv", string.Empty, false);
+
+        var maps = ItemIds.ComputeIdMaps(
+            [new(oldId.ToString(), TypeMovie, "/old/up.mkv")],
+            [new(oldId.ToString(), TypeMovie, "/New/up.mkv")],
+            NullMigrationLog.Instance);
+
+        Assert.Equal(newId.ToString(), maps.GuidDashed[oldId.ToString()]);
+    }
+
+    [Theory]
+    [InlineData(TypeMovie, "/old/up.mkv", "/New/up.mkv", true, false)]
+    [InlineData(TypeMovie, "/old/up.mkv", "/New/up.mkv", false, true)]
+    // People use case-insensitive IDs even when other items do not.
+    [InlineData("MediaBrowser.Controller.Entities.Person", "%MetadataPath%/people/a", "%MetadataPath%/people/a", true, true)]
+    public void SettingsDecideTheIdVariantOfLowerCasePaths(string type, string oldPath, string newPath, bool caseSensitive, bool wantLower)
+    {
+        static string Full(string p, string meta) => p.Replace("%MetadataPath%", meta, StringComparison.Ordinal);
+        var oldId = ItemIds.JellyfinItemId(type, Full(oldPath, "/meta"), string.Empty, false);
+        var newId = ItemIds.JellyfinItemId(type, Full(newPath, "/NewMeta"), string.Empty, wantLower);
+
+        var maps = ItemIds.ComputeIdMaps(
+            [new(oldId.ToString(), type, oldPath)],
+            [new(oldId.ToString(), type, newPath)],
+            NullMigrationLog.Instance,
+            "/meta",
+            "/NewMeta",
+            caseSensitive);
+
+        Assert.Equal(newId.ToString(), maps.GuidDashed[oldId.ToString()]);
+    }
+
+    [Theory]
     [InlineData(@"C:\ProgramData\Jellyfin\Server\root", @"C:\ProgramData\Jellyfin\Server")]
     [InlineData("/config/root", "/config")]
     [InlineData("/config/root/", "/config")]

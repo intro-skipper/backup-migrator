@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Jellyfin.Plugin.BackupMigrator.Migration;
 
@@ -19,14 +20,25 @@ internal static class XmlTextRewriter
 
     /// <summary>
     /// Rewrites <paramref name="file"/> in place. Returns the number of text
-    /// nodes changed, or -1 when the file is not well-formed enough to edit
-    /// (it is then left unchanged).
+    /// nodes changed, or -1 when the file is not well-formed enough to edit or
+    /// does not match its declared encoding (it is then left unchanged).
     /// </summary>
     public static int RewriteFile(string file, IStringRewriter rewriter)
     {
         var bytes = File.ReadAllBytes(file);
         var encoding = DetectEncoding(bytes, out var preambleLength);
-        var text = encoding.GetString(bytes, preambleLength, bytes.Length - preambleLength);
+        string text;
+        try
+        {
+            text = encoding.GetString(bytes, preambleLength, bytes.Length - preambleLength);
+        }
+        catch (DecoderFallbackException)
+        {
+            // Writing this file back would destroy the bytes that do not decode;
+            // that only matters when there is something to change.
+            text = Encoding.Latin1.GetString(bytes);
+            return Rewrite(text, rewriter, out var wanted) is null || wanted > 0 ? -1 : 0;
+        }
 
         var output = Rewrite(text, rewriter, out var changed);
         if (output is null)
@@ -38,7 +50,7 @@ internal static class XmlTextRewriter
         {
             using var stream = new MemoryStream();
             stream.Write(bytes, 0, preambleLength);
-            var body = encoding.GetBytes(output);
+            var body = encoding.GetBytes(EscapeUnencodable(output, encoding));
             stream.Write(body);
             File.WriteAllBytes(file, stream.ToArray());
         }
@@ -252,27 +264,85 @@ internal static class XmlTextRewriter
         return -1;
     }
 
+    // A new path may hold characters that the file's encoding lacks; everything
+    // else came from the file itself.
+    private static string EscapeUnencodable(string text, Encoding encoding)
+    {
+        try
+        {
+            encoding.GetByteCount(text);
+            return text;
+        }
+        catch (EncoderFallbackException)
+        {
+            var sb = new StringBuilder(text.Length);
+            foreach (var rune in text.EnumerateRunes())
+            {
+                var s = rune.ToString();
+                try
+                {
+                    encoding.GetByteCount(s);
+                    sb.Append(s);
+                }
+                catch (EncoderFallbackException)
+                {
+                    sb.Append("&#").Append(rune.Value).Append(';');
+                }
+            }
+
+            return sb.ToString();
+        }
+    }
+
+    // The encoding named in the XML declaration of a file without a BOM.
+    private static Encoding DeclaredEncoding(byte[] bytes)
+    {
+        var head = Encoding.Latin1.GetString(bytes, 0, Math.Min(bytes.Length, 200));
+        var match = Regex.Match(head, "^\\s*<\\?xml[^>]*?\\sencoding\\s*=\\s*[\"']([^\"']+)[\"']", RegexOptions.CultureInvariant);
+        if (match.Success)
+        {
+            var name = match.Groups[1].Value;
+            try
+            {
+                var declared = CodePagesEncodingProvider.Instance.GetEncoding(name, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)
+                    ?? Encoding.GetEncoding(name, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+
+                // The declaration was readable as single bytes, so "utf-16" is wrong.
+                if (declared.GetByteCount("<") == 1)
+                {
+                    return declared;
+                }
+            }
+            catch (ArgumentException)
+            {
+                // Unknown name: assume the default.
+            }
+        }
+
+        return new UTF8Encoding(false, throwOnInvalidBytes: true);
+    }
+
     private static Encoding DetectEncoding(byte[] bytes, out int preambleLength)
     {
         if (bytes is [0xEF, 0xBB, 0xBF, ..])
         {
             preambleLength = 3;
-            return new UTF8Encoding(false);
+            return new UTF8Encoding(false, throwOnInvalidBytes: true);
         }
 
         if (bytes is [0xFF, 0xFE, ..])
         {
             preambleLength = 2;
-            return new UnicodeEncoding(false, false);
+            return new UnicodeEncoding(false, false, throwOnInvalidBytes: true);
         }
 
         if (bytes is [0xFE, 0xFF, ..])
         {
             preambleLength = 2;
-            return new UnicodeEncoding(true, false);
+            return new UnicodeEncoding(true, false, throwOnInvalidBytes: true);
         }
 
         preambleLength = 0;
-        return new UTF8Encoding(false);
+        return DeclaredEncoding(bytes);
     }
 }

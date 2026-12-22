@@ -1,18 +1,25 @@
 namespace Jellyfin.Plugin.BackupMigrator.Migration;
 
 /// <summary>
-/// Path helpers that treat both \ and / as separators on every host OS, so
+/// Path helpers that understand Windows and Unix paths on every host OS, so
 /// Windows paths from a backup match when the server runs on Linux and back.
 /// </summary>
 internal static class PathUtil
 {
     /// <summary>
     /// Converts <paramref name="p"/> to forward slashes and removes ".", ".." and
-    /// repeated separators. A leading "//" (UNC share) is kept.
+    /// repeated separators. A leading "//" (UNC share) is kept. A backslash is only
+    /// a separator in Windows paths; on Linux it may be part of a file name.
     /// </summary>
-    public static string NormPath(string p)
+    /// <param name="p">The path.</param>
+    /// <param name="windows">Whether p is known to come from Windows; otherwise its start tells.</param>
+    public static string NormPath(string p, bool windows = false)
     {
-        p = p.Replace('\\', '/');
+        if (windows || p.StartsWith('\\') || IsWindowsPath(p))
+        {
+            p = p.Replace('\\', '/');
+        }
+
         if (p.StartsWith("//", StringComparison.Ordinal))
         {
             return "/" + Clean(p[1..]);
@@ -35,6 +42,16 @@ internal static class PathUtil
     /// <summary>Reports whether p is an absolute path on any OS.</summary>
     public static bool LooksAbsolute(string p)
         => p.StartsWith('/') || p.StartsWith('\\') || IsWindowsPath(p);
+
+    /// <summary>
+    /// Reports whether p is an absolute path on a target that uses
+    /// <paramref name="separator"/>.
+    /// </summary>
+    public static bool IsAbsoluteFor(string p, string separator)
+        => separator == "/"
+            ? p.StartsWith('/')
+            : p.StartsWith("//", StringComparison.Ordinal)
+                || (IsWindowsPath(p) && (p[0] == '\\' || p.Length == 2 || p[2] is '/' or '\\'));
 
     /// <summary>
     /// Reports whether <paramref name="p"/> equals <paramref name="baseDir"/> or lies
@@ -73,6 +90,28 @@ internal static class PathUtil
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Returns the folders that are not equal to or beneath one of
+    /// <paramref name="covered"/> or an earlier returned folder.
+    /// </summary>
+    public static List<string> Uncovered(IEnumerable<string?> folders, IEnumerable<string> covered)
+    {
+        var bases = covered.Select(c => NormPath(c)).ToList();
+        var result = new List<string>();
+        foreach (var folder in folders)
+        {
+            if (string.IsNullOrWhiteSpace(folder) || bases.Any(b => CutPathPrefix(NormPath(folder), b, out _)))
+            {
+                continue;
+            }
+
+            bases.Add(NormPath(folder));
+            result.Add(folder);
+        }
+
+        return result;
     }
 
     /// <summary>

@@ -11,8 +11,11 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets the saved mappings.</summary>
     public SavedMapping[] Mappings { get; set; } = [];
 
-    /// <summary>Gets or sets the target installation's path separator.</summary>
-    public string TargetPathSeparator { get; set; } = "/";
+    /// <summary>
+    /// Gets or sets the target installation's path separator. Until one is saved
+    /// it is this server's, which fits a move on the same machine.
+    /// </summary>
+    public string TargetPathSeparator { get; set; } = Path.DirectorySeparatorChar.ToString();
 
     /// <summary>
     /// Gets or sets the full path of the last migrated backup, so it can still be
