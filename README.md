@@ -24,7 +24,9 @@ backup to restore — on another machine, or into this server.
 - **Intro Skipper data**, if that plugin is used here: its segments, disabled
   items, season settings and analysis cache (`data/introskipper`) are added to the
   migrated backup with their item IDs updated, so nothing has to be analysed
-  again. Jellyfin's own backup does not contain them.
+  again. Jellyfin's own backup does not contain them. This needs both
+  `introskipper-v2.db` and `introskipper-cache.db`; if one is missing, the option
+  is not shown and neither is added.
 - Metadata files and folders named after a changed ID. Renames go through a
   temporary name first, so swapping two libraries' paths is safe.
 - Optionally resets `config/encoding.xml` (machine-specific transcoding settings)

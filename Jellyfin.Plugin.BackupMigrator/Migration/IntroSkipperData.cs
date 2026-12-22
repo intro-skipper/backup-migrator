@@ -18,13 +18,26 @@ internal static partial class IntroSkipperData
     // once, to fill the first one.
     private static readonly string[] _fileNames = ["introskipper-v2.db", "introskipper-cache.db"];
 
-    /// <summary>Returns the size of the databases below a data folder; 0 when there are none.</summary>
+    /// <summary>
+    /// Returns the size of the databases below a data folder, or 0 when one of them
+    /// is missing: then they are neither offered nor copied.
+    /// </summary>
     public static long GetSize(string dataPath)
-        => Find(dataPath).Sum(f => GetLength(f) + GetLength(f + "-wal"));
+        => FindMissing(dataPath) is null ? Find(dataPath).Sum(f => GetLength(f) + GetLength(f + "-wal")) : 0;
 
     /// <summary>Copies the databases, which may be in use, into the unpacked backup.</summary>
     public static void Copy(string dataPath, string workDir, IMigrationLog log, CancellationToken cancellationToken)
     {
+        if (FindMissing(dataPath) is { } missing)
+        {
+            if (Find(dataPath).Any())
+            {
+                log.Warn($"Intro Skipper data is not in this backup, because {missing} does not exist.");
+            }
+
+            return;
+        }
+
         var target = Path.Combine(workDir, "data", FolderName);
         foreach (var file in Find(dataPath))
         {
@@ -171,6 +184,9 @@ internal static partial class IntroSkipperData
         => new(
             $"Cannot use Intro Skipper's database {Path.GetFileName(file)}: {e.Message} Migrate without Intro Skipper data to leave it out.",
             e);
+
+    private static string? FindMissing(string dataPath)
+        => _fileNames.FirstOrDefault(n => !File.Exists(Path.Combine(dataPath, FolderName, n)));
 
     private static IEnumerable<string> Find(string dataPath)
         => _fileNames.Select(n => Path.Combine(dataPath, FolderName, n)).Where(File.Exists);

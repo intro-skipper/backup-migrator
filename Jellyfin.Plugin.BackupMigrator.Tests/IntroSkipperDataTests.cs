@@ -19,6 +19,13 @@ public sealed class IntroSkipperDataTests : IDisposable
         _data = Path.Combine(_dir, "live");
         _work = Path.Combine(_dir, "work");
         Directory.CreateDirectory(Path.Combine(_data, "introskipper"));
+
+        // Both databases must exist; most tests only fill one of them.
+        foreach (var name in new[] { "introskipper-v2.db", "introskipper-cache.db" })
+        {
+            using var db = Open(Path.Combine(_data, "introskipper", name));
+            Run(db, "CREATE TABLE Other (X INTEGER)");
+        }
     }
 
     private string LiveCache => Path.Combine(_data, "introskipper", "introskipper-cache.db");
@@ -43,7 +50,7 @@ public sealed class IntroSkipperDataTests : IDisposable
         Update((A, B));
 
         Assert.Equal([B], Read(CopiedCache, "SELECT ItemId FROM DetectionCache"));
-        Assert.Equal(["introskipper-cache.db"], Directory.GetFiles(Path.GetDirectoryName(CopiedCache)!).Select(Path.GetFileName));
+        Assert.Equal(["introskipper-cache.db", "introskipper-v2.db"], Directory.GetFiles(Path.GetDirectoryName(CopiedCache)!).Select(Path.GetFileName).Order());
         Assert.Equal([A], Read(LiveCache, "SELECT ItemId FROM DetectionCache"));
     }
 
@@ -89,6 +96,19 @@ public sealed class IntroSkipperDataTests : IDisposable
 
         // A segment's own ID is not an item ID.
         Assert.Equal([A + NewB], Read(copy, "SELECT Id || ItemId FROM Segments"));
+    }
+
+    [Theory]
+    [InlineData("introskipper-v2.db")]
+    [InlineData("introskipper-cache.db")]
+    public void NeedsBothDatabases(string missing)
+    {
+        Assert.True(IntroSkipperData.GetSize(_data) > 0);
+        File.Delete(Path.Combine(_data, "introskipper", missing));
+        Assert.Equal(0, IntroSkipperData.GetSize(_data));
+
+        IntroSkipperData.Copy(_data, _work, NullLog.Instance, CancellationToken.None);
+        Assert.False(Directory.Exists(_work));
     }
 
     [Fact]
