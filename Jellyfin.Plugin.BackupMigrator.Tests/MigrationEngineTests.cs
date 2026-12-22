@@ -19,6 +19,11 @@ public class MigrationEngineTests
         var oldN = Guid.Parse(GuidMovieWin).ToString("N");
         var newN = Guid.Parse(GuidMovieLinux).ToString("N");
 
+        // Trickplay and subtitle folders are named after the ID in "D" format,
+        // below a folder named after its first two characters.
+        var oldD = Guid.Parse(GuidMovieWin).ToString("D");
+        var newD = Guid.Parse(GuidMovieLinux).ToString("D");
+
         WriteZip(input, new()
         {
             ["manifest.json"] = "{\"ServerVersion\":\"12.4.0\",\"BackupEngineVersion\":\"0.2.0\",\"DateCreated\":\"2026-01-01T00:00:00Z\",\"DatabaseTables\":[\"BaseItems\"]}",
@@ -30,6 +35,8 @@ public class MigrationEngineTests
             ["Config/encoding.xml"] = "<EncodingOptions />",
             [$"Data/metadata/library/{oldN[..2]}/{oldN}/movie.nfo"] = "<movie><path>D:\\Media\\Movies\\Up (2009)\\Up.mkv</path></movie>",
             [$"Data/metadata/library/{oldN[..2]}/{oldN}/poster.jpg"] = "jpg",
+            [$"Data/trickplay/{oldD[..2]}/{oldD}/320 - 10x10/0.jpg"] = "tile",
+            [$"Data/subtitles/{oldD[..2]}/{oldD}/2.srt"] = "srt",
         });
 
         var settings = new MigrationSettings
@@ -53,7 +60,10 @@ public class MigrationEngineTests
         var folder = $"Data/metadata/library/{newN[..2]}/{newN}/";
         Assert.Equal("jpg", files[folder + "poster.jpg"]);
         Assert.Equal("<movie><path>/data/movies/Up (2009)/Up.mkv</path></movie>", files[folder + "movie.nfo"]);
+        Assert.Equal("tile", files[$"Data/trickplay/{newD[..2]}/{newD}/320 - 10x10/0.jpg"]);
+        Assert.Equal("srt", files[$"Data/subtitles/{newD[..2]}/{newD}/2.srt"]);
         Assert.DoesNotContain(files.Keys, k => k.Contains(oldN, StringComparison.Ordinal));
+        Assert.DoesNotContain(files.Keys, k => k.Contains(oldD, StringComparison.Ordinal));
     }
 
     [Fact]
