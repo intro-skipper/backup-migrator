@@ -94,17 +94,11 @@ directory) has a mapping of its own.
 
 ## Installing
 
-Only the server you move away from needs the plugin. There is no release yet, so you
-copy one file by hand:
+Only the server you move away from needs the plugin. It is one file that you copy by
+hand:
 
-1. Get `Jellyfin.Plugin.BackupMigrator.dll`, in one of two ways:
-   - **Download it.** Sign in to GitHub, open the
-     [builds of the main branch](https://github.com/intro-skipper/backup-migrator/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess),
-     click the newest one, and download `Jellyfin.Plugin.BackupMigrator` under
-     *Artifacts*. Unpack the zip file. GitHub deletes these files after a while.
-   - **Build it.** With the .NET 10 SDK, run `dotnet build -c Release` in this
-     repository. The file is then in
-     `Jellyfin.Plugin.BackupMigrator/bin/Release/net10.0`.
+1. Download `Jellyfin.Plugin.BackupMigrator.dll` from the
+   [latest release](https://github.com/intro-skipper/backup-migrator/releases/latest).
 2. Create the folder `plugins/BackupMigrator` inside Jellyfin's data directory
    (`JELLYFIN_DATA_DIR` in the table below) and copy the file into it. The user that
    Jellyfin runs as needs write access to the folder.

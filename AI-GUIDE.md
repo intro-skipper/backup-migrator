@@ -43,9 +43,9 @@ Then repeat the plan as a table, old path → new path, and have it confirmed.
 - **Install the plugin** on the old server, if Dashboard → Plugins does not list
   Backup Migrator. The new server does not need it. Follow
   [Installing](README.md#installing) in the README; if you cannot open it, ask the user
-  to paste that section. Users who do not program should take the finished file from
-  GitHub, as described there, instead of building it. Do not send them to any other
-  download.
+  to paste that section. The file comes from the project's
+  [latest release](https://github.com/intro-skipper/backup-migrator/releases/latest); do
+  not send them to any other download.
 - **New server with Docker:** use an image tag for the old server's exact version.
   `latest` can be a newer one.
 - **Both servers on one machine:** they cannot use the same port (8096 by default) at
