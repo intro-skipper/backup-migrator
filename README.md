@@ -7,6 +7,9 @@ backup to restore — on another machine, or into this server.
 **This is a proof of concept.** It shows that such a move can work; ideally it
 [would be part of Jellyfin](#this-should-be-part-of-jellyfin).
 
+This project is not affiliated with, endorsed by, or officially connected to the
+Jellyfin project.
+
 > [!WARNING]
 > **Use this plugin at your own risk.** It rewrites your server's database and
 > settings, and restoring a migrated backup replaces the ones in use. Keep the
@@ -195,6 +198,15 @@ response, a JSON object.
 | GET | `/BackupMigrator/Download` | The migrated backup |
 | GET | `/BackupMigrator/RestoreCheck` | Why the migrated backup cannot be restored here (`Problem`), if so; slow for unreachable network shares |
 | POST | `/BackupMigrator/Restore` | Restore the migrated backup here and restart |
+
+## Credits
+
+This plugin is based on an internal Intro Skipper tool written in Go. Parts of that
+tool follow the code of
+[Jellyfin-Migrator](https://github.com/MMMZZZZ/Jellyfin-Migrator) by Max Zuidberg
+(MMMZZZZ), a Python script licensed under the GNU AGPL, version 3 or later, above all
+how IDs inside paths and file names are replaced. How item IDs are calculated follows
+[Jellyfin](https://github.com/jellyfin/jellyfin)'s own source code.
 
 ## License
 
