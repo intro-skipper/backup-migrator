@@ -39,10 +39,21 @@ Then repeat the plan as a table, old path → new path, and have it confirmed.
 
 ## Step 2: Prepare
 
-- The media files must already be at the new place, or be put there before the
-  restore. The plugin does not move media.
-- The names of files and subfolders below a library folder must stay the same.
-- No library scan may be running.
+- **Install the plugin** on the old server, if Dashboard → Plugins does not list
+  Backup Migrator. The new server does not need it. Follow
+  [Installing](README.md#installing) in the README; if you cannot open it, ask the user
+  to paste that section. Do not send them to any other download.
+- **Media files:** the plugin does not move them.
+  - *Another server:* copy them to the new machine at any time before the restore, and
+    keep their modification dates.
+  - *The same server:* do not move them yet. Step 5 says when.
+- The names of files and subfolders below a library folder must stay the same,
+  including upper and lower case.
+- **Scans:** no library scan may run from the backup until the restore is done. Ask when
+  the scheduled task "Scan Media Library" runs, and stay well away from that time. A
+  scan of a half-moved folder removes items.
+- **Nobody should use the old server** between the backup and the restore. What is
+  watched or changed in that time is not in the backup and is lost.
 - On Windows, read-only or hidden metadata files stop a restore. On the server that
   will be restored, run this first (default folder shown):
 
@@ -103,6 +114,17 @@ anything private first.
      once with the option `--restore-archive <path to the …-migrated.zip>`. With
      Docker, the option goes after the image name and the path is the one inside
      the container. Remove the option afterwards, or every start restores again.
+
+     With Docker Compose and the official image: put the file into the folder that is
+     mounted as `/config`, run `docker compose down`, and add this line below `image:`:
+
+     ```
+     command: ["--restore-archive", "/config/<file>-migrated.zip"]
+     ```
+
+     Run `docker compose up -d`. When the login page loads and
+     `docker compose logs` shows no restore error, remove the line and run
+     `docker compose up -d` again.
    - **linuxserver.io image:** it takes no such option. Finish the setup wizard,
      copy the file into the backup folder, then restore it under
      Dashboard → Backups. Replace `jellyfin` with the container's name:
@@ -115,11 +137,18 @@ anything private first.
 
 ### The same server
 
-1. With Intro Skipper: stop the server, copy the `introskipper` folder (in the `data`
-   folder inside Jellyfin's data directory) to a safe place, start it again.
-2. Click **Restore into this server**. If the button is missing, the page says why,
-   for example because a new folder does not exist. Fix that; do not work around it
-   by restoring the file another way.
+The migrated backup must exist before any file is moved. Until the files are moved,
+the page shows no restore button, because the new folders do not exist yet.
+
+1. Stop Jellyfin.
+2. With Intro Skipper: copy the `introskipper` folder (in the `data` folder inside
+   Jellyfin's data directory) to a safe place.
+3. Move the media files to the new folders. First check that the new folders do not
+   exist yet, so that nothing is mixed or overwritten.
+4. Start Jellyfin. Do not scan.
+5. Reload the plugin's page and click **Restore into this server**. If the button is
+   still missing, the page says why. Fix that; do not work around it by restoring the
+   file another way.
 
 ## Step 6: Check
 
@@ -133,15 +162,22 @@ Then scan one library. No item may appear twice or lose its watched mark. If tha
 happens, stop and compare the library's folder with the table from step 1.
 
 Not in the backup, so they must be set up again: plugins and their settings, Live TV
-timers and an uploaded splash screen. Install Intro Skipper after the restore.
+timers and an uploaded splash screen. On another server, install Intro Skipper after
+the restore, the same or a newer version. To keep its settings, stop the new server and
+copy `plugins/configurations/IntroSkipper.xml` from the old data directory to the new
+one. With other settings it analyses episodes again.
+
+Before the user gives away or wipes an old machine, all checks above must have passed,
+all media must be on the new one, and the original backup must be stored elsewhere.
 
 ## If it goes wrong
 
 - **Another server:** the old one is unchanged and can be used as before. Correct the
   paths, make a new migrated backup and restore again.
-- **The same server:** restore the original backup, the one without `-migrated`, under
-  Dashboard → Backups. Tell the user first that everything changed since that backup
-  is lost, such as what was watched after the move. With Intro Skipper, stop the
+- **The same server:** tell the user first that everything changed since the original
+  backup is lost, such as what was watched after the move. Then stop Jellyfin, move the
+  media files back to their old folders, and start it without a scan. Restore the
+  original backup, the one without `-migrated`, under Dashboard → Backups. With Intro Skipper, stop the
   server afterwards and put the copied `introskipper` folder back. In the
   linuxserver.io image it must belong to the user `abc`, or Intro Skipper fails with
   "attempt to write a readonly database" (`jellyfin` is the container's name):

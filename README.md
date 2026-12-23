@@ -92,6 +92,36 @@ directory) has a mapping of its own.
   path. If the file moves, Jellyfin will probably create the channels again
   without their favourites.
 
+## Installing
+
+Only the server you move away from needs the plugin. There is no release yet, so
+build it yourself with the .NET 10 SDK and copy one file:
+
+1. Run `dotnet build -c Release` in this repository. The result is
+   `Jellyfin.Plugin.BackupMigrator/bin/Release/net10.0/Jellyfin.Plugin.BackupMigrator.dll`.
+2. Create the folder `plugins/BackupMigrator` inside Jellyfin's data directory
+   (`JELLYFIN_DATA_DIR` in the table below) and copy the file into it. The user that
+   Jellyfin runs as needs write access to the folder.
+3. Restart Jellyfin.
+
+With Docker, for a container named `jellyfin`, run this in the folder with the DLL.
+Official image:
+
+```
+docker exec jellyfin mkdir -p /config/plugins/BackupMigrator
+docker cp Jellyfin.Plugin.BackupMigrator.dll jellyfin:/config/plugins/BackupMigrator/
+docker restart jellyfin
+```
+
+linuxserver.io image:
+
+```
+docker exec jellyfin mkdir -p /config/data/plugins/BackupMigrator
+docker cp Jellyfin.Plugin.BackupMigrator.dll jellyfin:/config/data/plugins/BackupMigrator/
+docker exec jellyfin chown -R abc:abc /config/data/plugins
+docker restart jellyfin
+```
+
 ## Using it
 
 Want an AI assistant to guide you? Give it the file [AI-GUIDE.md](AI-GUIDE.md) with
@@ -109,7 +139,8 @@ Start with the questions from step 1.
 Assistants make mistakes, so check every path yourself. Remove passwords and keys
 before you paste a compose file or a log.
 
-1. Install the plugin and open **Dashboard → Plugins → Backup Migrator**.
+1. [Install the plugin](#installing) on the old server and open
+   **Dashboard → Plugins → Backup Migrator**.
 2. The table lists the server's data, config, cache and log directories, every
    library folder, and metadata and recording folders kept elsewhere. Change the
    new path of whatever moves and pick the target's path style. A folder inside
@@ -148,8 +179,8 @@ before you paste a compose file or a log.
      ```
 
      Or
-   - **Restore into this server**: Jellyfin restores the migrated backup and
-     restarts. This is refused when the backup was made for another server: when its
+   - **Restore into this server**: move the media files first, with Jellyfin stopped.
+     Then Jellyfin restores the migrated backup and restarts. This is refused when the backup was made for another server: when its
      data or config directory or its path style differs from this one's, or a new
      path does not exist here.
 
@@ -172,9 +203,10 @@ before you paste a compose file or a log.
      docker restart jellyfin
      ```
 
-     Undoing a move brings back the state of the original backup. Everything that
-     changed on the server since then is lost, such as what was watched after the
-     move.
+     To undo a move, also move the media files back, with Jellyfin stopped, before
+     you restore the original backup. This brings back the state of that backup:
+     everything that changed on the server since then is lost, such as what was
+     watched after the move.
 
 ## This should be part of Jellyfin
 
