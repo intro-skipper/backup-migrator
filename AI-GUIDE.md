@@ -140,8 +140,19 @@ timers and an uploaded splash screen. Install Intro Skipper after the restore.
 - **Another server:** the old one is unchanged and can be used as before. Correct the
   paths, make a new migrated backup and restore again.
 - **The same server:** restore the original backup, the one without `-migrated`, under
-  Dashboard → Backups. With Intro Skipper, stop the server afterwards and put the
-  copied `introskipper` folder back.
+  Dashboard → Backups. Tell the user first that everything changed since that backup
+  is lost, such as what was watched after the move. With Intro Skipper, stop the
+  server afterwards and put the copied `introskipper` folder back. In the
+  linuxserver.io image it must belong to the user `abc`, or Intro Skipper fails with
+  "attempt to write a readonly database" (`jellyfin` is the container's name):
+
+  ```
+  docker stop jellyfin
+  docker cp introskipper/. jellyfin:/config/data/data/introskipper/
+  docker start jellyfin
+  docker exec jellyfin chown -R abc:abc /config/data/data/introskipper
+  docker restart jellyfin
+  ```
 - **Windows, `UnauthorizedAccessException`, server does not start:** remove the file
   attributes as in step 2, then repeat the restore **before** any library scan.
 - Otherwise, ask for the last lines of Jellyfin's log and quote the error to the user.

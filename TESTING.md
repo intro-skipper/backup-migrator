@@ -6,18 +6,21 @@ been tested.
 
 | | |
 |---|---|
-| Date | 2026-12-22 |
-| Plugin | commit `1881fd2`, Release build |
+| Date | 2026-12-23 |
+| Plugin | commit `00a4a9a`, Release build |
 | Linux server | Jellyfin 12.4.0, image `jellyfin/jellyfin:12.4` (`sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771`) |
 | linuxserver.io server | Jellyfin 12.4.0, image `lscr.io/linuxserver/jellyfin:latest`, version `12.4ubu2604-ls65` (`sha256:fde80fd0b765cc26d60ae1d61ad33c486c04c76a2f1bce0eb9abacd1febf4448`) |
 | Linux host | Docker 29.10.2, linux/amd64 |
 | Windows server | Jellyfin 12.4.0, portable build `jellyfin_12.4-amd64.zip` (SHA-256 `d62b5b30390213680fd1fae5484082ae27b2a778cfd40a473ad7b1e4147d75a6`) |
 | Windows host | Windows 11 Pro, build 26300 |
-| Automated tests on the same commit | 140 of 140 passed |
+| Automated tests on the same commit | 163 of 163 passed |
 
 Every test used a new server (a container, or on Windows a new data folder) and was driven through the HTTP API by a
 script. The scripts are not part of this repository. The media files were small
 dummies, and internet metadata was switched off.
+
+The tests were first run on 2026-12-22 with earlier versions and repeated with the
+commit above. The three Intro Skipper tests that were not repeated are marked.
 
 The first four sections below are about the official Docker image. The
 linuxserver.io image, Windows and moves between them follow.
@@ -83,7 +86,7 @@ comparison.
 | Detected folders and install type | `/config/data`, `/config`, `/config/cache` and `/config/log`; recognised as the linuxserver.io image |
 | Move two libraries (one inside the data folder), restore, scan | All three movies at their new paths, still played, no item ID changed by the scan; metadata folders and the paths in the NFO files are updated |
 | Move everything back and restore | Same item IDs as at the start, still played; 6 leftover files replaced |
-| Kill the container while unpacking (2,294 files written) | The next start removes the working folder and still offers the earlier migrated backup; the next run succeeds |
+| Kill the container while unpacking (2,757 files written) | The next start removes the working folder and still offers the earlier migrated backup; the next run succeeds |
 | Official image → linuxserver.io, with the target folders from the plugin's own list | All three movies still played, same item IDs, unchanged by a scan; metadata found |
 | linuxserver.io → official image, with both resets on | The same |
 
@@ -115,7 +118,7 @@ data, cache and log folders.
 | Cancel or restore with nothing there, start during a scan, start twice | 409 |
 | Cancel while 20,000 files are being unpacked | Stopped and cleaned up; only Jellyfin's own backup is left |
 | Cancel a second run after a successful first one | The first migrated backup stays available |
-| Kill the server process while unpacking (1,013 files written) | The next start removes the working folder and still offers the earlier migrated backup; the next run succeeds |
+| Kill the server process while unpacking (1,008 files written) | The next start removes the working folder and still offers the earlier migrated backup; the next run succeeds |
 
 ### Read-only and hidden files stop a restore on Windows
 
@@ -144,8 +147,8 @@ restore worked after the attribute was removed.
 
 ## Intro Skipper data
 
-Tested later the same day with Intro Skipper built from its commit `19399bd9` and the
-Backup Migrator version that added this feature. Setup: one season with four
+Tested with Intro Skipper built from its commit `19399bd9`. Rows marked with * were
+only tested on 2026-12-22, with the version that added this feature. Setup: one season with four
 generated episodes that share a 40-second intro. Intro Skipper found the intro in
 all of them; one episode was then disabled. That gave 4 segments, 20 analysis
 records and 32 cache entries. Media files were copied with their modification dates.
@@ -154,13 +157,46 @@ records and 32 cache entries. Media files were copied with their modification da
 |---|---|
 | Move the library and restore into the same server, on Docker and on Windows | All rows belong to the episodes' new IDs, otherwise identical; both databases pass SQLite's integrity check |
 | Scan and run Intro Skipper's detection again, on both | Nothing changed, so the cache and records were accepted |
-| Move back on Windows | All rows belong to the original IDs again |
-| Windows → new Docker server, Intro Skipper installed after the restore, then scan and detection | The same: all rows identical, nothing analysed again |
+| Move back on Windows * | All rows belong to the original IDs again |
+| Windows → new Docker server, Intro Skipper installed after the restore, then scan and detection * | The same: all rows identical, nothing analysed again |
 | Restore into the same server while Intro Skipper is detecting, on Docker and on Windows | The restore completes; all rows identical, also after another scan and detection |
 | Restore onto a Docker server that already had Intro Skipper, but not Backup Migrator, and was killed, which left a write-ahead log behind | The same |
-| Control: move without Intro Skipper data | All 57 rows belong to items that no longer exist |
+| Control: move without Intro Skipper data * | All 57 rows belong to items that no longer exist |
 
-Not tested: a large cache, and undoing a move with a copy of the `introskipper` folder.
+Not tested: a large cache.
+
+## Undoing a move
+
+Tested on Windows, the official Docker image and the linuxserver.io image, with the
+season from the section above and three of its four episodes marked as watched. The
+steps are those in the README: copy the `introskipper` folder, move the library,
+restore the migrated backup, then restore the original backup through the API call
+that Dashboard → Backups uses, and replace the folder with the copy.
+
+| Test | Result |
+|---|---|
+| Items after restoring the original backup | Same item IDs, paths and watch state as before the move, unchanged by a scan |
+| Episode marked as watched after the move | Unwatched again; changes made after the backup are lost |
+| Intro Skipper data before the folder is replaced | All 57 rows belong to items that do not exist |
+| Intro Skipper data after the folder is replaced | Identical to before the move; a scan and another detection changed nothing |
+| Control on Docker: folder not replaced, then scan and detection | All episodes are analysed again; the 57 old rows are still there |
+| linuxserver.io, folder copied back with `docker cp` and left to `root` | Intro Skipper cannot write to its databases; giving the folder to `abc` avoids this |
+
+## Restoring into the wrong server
+
+Tested on Windows. Each migrated backup was made on the server itself, for the
+target in the first column.
+
+| Target | Result of restoring it into this server |
+|---|---|
+| Docker (Linux paths), also after a server restart | 409 with the reason; the server keeps running unchanged |
+| Another Windows data directory | The same |
+| A media folder that does not exist | The same |
+| An unreachable network share | The same, after 21 s; the status request still takes 0.02 s |
+| This server, folders exist | Restored |
+
+Dashboard → Backups lists none of the migrated backups, and Jellyfin's own restore
+request does not find them by name. All of them can be downloaded.
 
 ## Between Windows and the official Docker image
 
@@ -192,7 +228,8 @@ uses, on the new Windows server with `--restore-archive`.
 
 - Two separate machines: the Windows and Docker servers ran on the same PC.
 - macOS, Linux packages, and the Windows installer with its service and tray app.
-- Network shares (`\\server\share`) and mapped drives.
+- Media on network shares (`\\server\share`) and mapped drives. Only an unreachable
+  share was tried.
 - Large libraries, real media, TV shows, music, and real trickplay images or
   extracted subtitles.
 - A metadata folder outside the data folder.

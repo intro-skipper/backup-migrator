@@ -159,6 +159,23 @@ before you paste a compose file or a log.
      backup, stop the server, and replace the folder with your copy. Otherwise its
      data keeps the new item IDs, and Intro Skipper deletes it when it cleans up.
 
+     In the linuxserver.io image the folder must belong to the user `abc` again.
+     Otherwise Intro Skipper cannot write to its databases ("attempt to write a
+     readonly database"). With your copy in the current folder and a container
+     named `jellyfin`:
+
+     ```
+     docker stop jellyfin
+     docker cp introskipper/. jellyfin:/config/data/data/introskipper/
+     docker start jellyfin
+     docker exec jellyfin chown -R abc:abc /config/data/data/introskipper
+     docker restart jellyfin
+     ```
+
+     Undoing a move brings back the state of the original backup. Everything that
+     changed on the server since then is lost, such as what was watched after the
+     move.
+
 ## This should be part of Jellyfin
 
 Moving a server to new paths is a common need, and it should not take a plugin.
