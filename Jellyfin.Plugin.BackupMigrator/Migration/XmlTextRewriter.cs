@@ -117,7 +117,7 @@ internal static class XmlTextRewriter
                     var tag = text[i..markupEnd];
                     var closing = tag.StartsWith("</", StringComparison.Ordinal);
                     var selfClosing = tag.EndsWith("/>", StringComparison.Ordinal);
-                    if (!selfClosing && _skipElements.Contains(LocalName(tag)))
+                    if (!selfClosing && LocalName(tag) is var name && (_skipElements.Contains(name) || JsonText.IsSecret(name)))
                     {
                         if (closing)
                         {

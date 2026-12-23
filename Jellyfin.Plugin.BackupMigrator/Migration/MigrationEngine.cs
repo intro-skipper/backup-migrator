@@ -95,6 +95,9 @@ internal sealed class MigrationEngine
 {
     private const int MaxUnmatchedWarnings = 50;
 
+    // Anything longer is text that only starts like a path.
+    private const int MaxShownPath = 300;
+
     // Files whose content holds paths (step 1), relative to the working folder.
     private static readonly FileSet[] _pathFiles =
     [
@@ -406,7 +409,7 @@ internal sealed class MigrationEngine
         _unmatchedTotal++;
         if (_unmatched.Count < MaxUnmatchedWarnings && _unmatched.Add(path))
         {
-            _log.Warn($"No mapping for path: {path}");
+            _log.Warn($"No mapping for path: {(path.Length <= MaxShownPath ? path : path[..MaxShownPath] + "…")}");
         }
     }
 

@@ -110,6 +110,16 @@ internal static class JsonText
         return c == '[';
     }
 
+    /// <summary>
+    /// Reports whether a property or XML element holds a password or an access key. It
+    /// is no path even if it starts like one, and must neither change nor be logged.
+    /// </summary>
+    public static bool IsSecret(string name)
+        => name.Contains("Password", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("Secret", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("ApiKey", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("Token", StringComparison.OrdinalIgnoreCase);
+
     public static JsonNode? Parse(string text) => JsonNode.Parse(text);
 
     public static string Serialize(JsonNode? node, bool indented = false)
@@ -127,6 +137,11 @@ internal static class JsonText
             case JsonObject obj:
                 foreach (var key in obj.Select(p => p.Key).ToList())
                 {
+                    if (IsSecret(key))
+                    {
+                        continue;
+                    }
+
                     if (TryRewriteString(obj[key], rewriter, out var replacement))
                     {
                         obj[key] = replacement;

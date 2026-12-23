@@ -9,6 +9,12 @@ namespace Jellyfin.Plugin.BackupMigrator.Services;
 /// <param name="Separator">The target's path separator; empty when an earlier version of the plugin made the backup and did not record its target.</param>
 internal sealed record MigratedBackup(string Path, IReadOnlyList<PathMapping> Mappings, string Separator)
 {
+    /// <summary>
+    /// Gets an ID that tells this backup from any later one, so that nobody restores
+    /// another backup than the one they were shown.
+    /// </summary>
+    public string Id { get; } = Guid.NewGuid().ToString("N");
+
     /// <summary>Returns why the backup must not be restored into this server, or null.</summary>
     public string? FindProblemHere(IApplicationPaths paths)
     {

@@ -18,6 +18,7 @@ public class MigrationRunnerTests
     private TaskCompletionSource _backupMayFinish = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _stopping = new();
     private readonly MigrationRunner _runner;
+    private readonly ManualResetEventSlim _pathsMayAnswer = new(true);
     private bool _scanRunning;
     private bool _restored;
 
@@ -29,7 +30,11 @@ public class MigrationRunnerTests
             Fake<IHostApplicationLifetime>(("get_ApplicationStopping", () => _stopping.Token)),
             Fake<IApplicationPaths>(
                 ("get_DataPath", () => _dir),
-                ("get_ProgramDataPath", () => Path.Combine(_dir, "server")),
+                ("get_ProgramDataPath", () =>
+                {
+                    _pathsMayAnswer.Wait();
+                    return Path.Combine(_dir, "server");
+                }),
                 ("get_ConfigurationDirectoryPath", () => Path.Combine(_dir, "server", "config"))),
             NullLogger<MigrationRunner>.Instance);
     }
@@ -81,7 +86,7 @@ public class MigrationRunnerTests
         Assert.False(status.CancelRequested);
         Assert.Null(status.Error);
         Assert.Null(_runner.GetOutputPath());
-        Assert.True(_runner.RestoreHere()!.IsConflict);
+        Assert.True((await _runner.RestoreHereAsync(status.OutputId))!.IsConflict);
         Assert.Equal(["backup.zip"], Directory.GetFileSystemEntries(_dir).Select(Path.GetFileName));
     }
 
@@ -133,8 +138,8 @@ public class MigrationRunnerTests
         Assert.Equal(["backup.zip"], Directory.GetFiles(_dir, "*.zip").Select(Path.GetFileName));
         Assert.Equal(Path.Combine(_dir, "migrated", "backup-migrated.zip"), _runner.GetOutputPath());
 
-        var found = _runner.GetRestoreProblem();
-        var refused = _runner.RestoreHere();
+        var found = await _runner.CheckRestoreAsync(out _);
+        var refused = await _runner.RestoreHereAsync(status.OutputId);
         Assert.Equal(problem is null, _restored);
         Assert.Equal(found, refused?.Message);
         if (problem is null)
@@ -146,6 +151,60 @@ public class MigrationRunnerTests
             Assert.True(refused!.IsConflict);
             Assert.Contains(problem, refused.Message, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task RestoresOnlyTheBackupThatWasShown()
+    {
+        MigrationRequest Good() => new()
+        {
+            Mappings = [new("/old", _dir)],
+            TargetPathSeparator = Path.DirectorySeparatorChar.ToString(),
+        };
+        _backupMayFinish.SetResult();
+        Assert.Null(_runner.Start(Good()));
+        var first = await Finish();
+        Assert.Equal(_dir, Assert.Single(first.OutputMappings!).To);
+        Assert.Null(_runner.Start(Good()));
+        var second = await Finish();
+
+        // Both have the same file name here, as two backups within one second would.
+        Assert.Equal(first.OutputFile, second.OutputFile);
+        Assert.True((await _runner.RestoreHereAsync(first.OutputId))!.IsConflict);
+        Assert.True((await _runner.RestoreHereAsync(null))!.IsConflict);
+        Assert.False(_restored);
+        Assert.Null(_runner.GetOutputPath(first.OutputId));
+        Assert.NotNull(_runner.GetOutputPath(second.OutputId));
+        Assert.Null(await _runner.RestoreHereAsync(second.OutputId));
+        Assert.True(_restored);
+    }
+
+    [Fact]
+    public async Task ChecksOnlyOnceAtATime()
+    {
+        _backupMayFinish.SetResult();
+        Assert.Null(_runner.Start(new() { Mappings = [new("/old", _dir)], TargetPathSeparator = Path.DirectorySeparatorChar.ToString() }));
+        await Finish();
+
+        _pathsMayAnswer.Reset();
+        var first = _runner.CheckRestoreAsync(out var firstJoined);
+        var second = _runner.CheckRestoreAsync(out var secondJoined);
+        _pathsMayAnswer.Set();
+        Assert.False(firstJoined);
+        Assert.True(secondJoined);
+        Assert.Same(first, second);
+        Assert.Null(await first);
+        await _runner.CheckRestoreAsync(out var thirdJoined);
+        Assert.False(thirdJoined);
+    }
+
+    [Fact]
+    public void TextFromTheDatabaseCannotForgeLogLines()
+    {
+        _runner.Warn("No mapping for path: /x\r\nMigration complete.\u2028y" + new string('z', 5000));
+        var line = Assert.Single(_runner.GetStatus(0).Log);
+        Assert.Contains("/x  Migration complete. y", line, StringComparison.Ordinal);
+        Assert.True(line.Length < 1100);
     }
 
     [Fact]
@@ -253,7 +312,7 @@ public class MigrationRunnerTests
         };
     }
 
-    private static T Fake<T>(params (string Method, Func<object?> Result)[] methods)
+    internal static T Fake<T>(params (string Method, Func<object?> Result)[] methods)
         where T : class
     {
         var proxy = DispatchProxy.Create<T, FakeProxy>();

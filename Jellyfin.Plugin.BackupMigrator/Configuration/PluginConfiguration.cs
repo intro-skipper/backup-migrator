@@ -31,6 +31,21 @@ public class PluginConfiguration : BasePluginConfiguration
     /// empty for a backup made before this was recorded.
     /// </summary>
     public string LastOutputSeparator { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the SHA-256 hash of the key for the MCP endpoint, in hex. The
+    /// endpoint is off while it is empty.
+    /// </summary>
+    public string McpKeyHash { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets when the MCP key stops working, in UTC.</summary>
+    public DateTime McpKeyExpires { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the MCP key may start and cancel migrations.</summary>
+    public bool McpAllowStart { get; set; }
+
+    /// <summary>Gets or sets how many migrations the MCP key has started.</summary>
+    public int McpStarts { get; set; }
 }
 
 /// <summary>One saved from → to mapping (XML-serialisable).</summary>

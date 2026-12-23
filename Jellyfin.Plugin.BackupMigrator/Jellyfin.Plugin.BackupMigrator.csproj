@@ -27,6 +27,8 @@
   <ItemGroup>
     <None Remove="Configuration\configPage.html" />
     <EmbeddedResource Include="Configuration\configPage.html" />
+    <!-- The MCP endpoint returns it to assistants. -->
+    <EmbeddedResource Include="..\AI-GUIDE.md" LogicalName="AI-GUIDE.md" />
   </ItemGroup>
 
   <ItemGroup>

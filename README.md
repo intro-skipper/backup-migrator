@@ -136,6 +136,8 @@ Ask me if you need to know something. Do not guess paths or versions.
 Start with the questions from step 1.
 ```
 
+An assistant that supports MCP can also [connect to the plugin](#ai-assistants-mcp).
+
 Assistants make mistakes, so check every path yourself. Remove passwords and keys
 before you paste a compose file or a log.
 
@@ -217,6 +219,48 @@ before you paste a compose file or a log.
      everything that changed on the server since then is lost, such as what was
      watched after the move.
 
+## AI assistants (MCP)
+
+The plugin has an [MCP](https://modelcontextprotocol.io) endpoint, so an AI assistant can
+read the paths and the log itself instead of asking you for them. It is off until you
+create a key under **AI assistant (MCP)** on the plugin's page. The page then shows the
+settings for your assistant. In Claude Code, for example:
+
+```
+claude mcp add --transport http jellyfin-backup-migrator http://<server>:8096/BackupMigrator/Mcp --header "Authorization: Bearer <key>"
+```
+
+| Tool | Needs | |
+|---|---|---|
+| `read_guide` | any key | [AI-GUIDE.md](AI-GUIDE.md) |
+| `get_server_folders` | any key | Server directories, library folders, last mappings |
+| `get_status` | any key | State and log |
+| `check_restore` | any key | Why the backup cannot be restored here, if so |
+| `start_migration` | "may start" | Start backup + migration |
+| `cancel_migration` | "may start" | Stop it |
+
+How it is protected:
+
+- **Its own key**, not a Jellyfin API key, which would control the whole server. The key
+  works only here and for 7 days. The server stores only its hash. A new key replaces
+  the old one, and you can delete it at any time.
+- **Read-only by default.** Starting and cancelling have to be allowed for each key, and
+  an assistant can start at most three migrations per hour and ten with one key, because
+  each one writes a full backup. It cannot use a network share as a new path; enter those on the page.
+- **No restore and no download.** A restore replaces the server's database, and a backup
+  contains password hashes and access tokens. Only you can do these, on the page. It lists
+  the paths of the backup, and restores only the backup it shows, not a newer one.
+- **Local network only**, as set under Dashboard → Networking. Requests from browsers are
+  refused, and so are those through a reverse proxy that is not one of Jellyfin's known
+  proxies. For access from elsewhere, use a VPN or an SSH tunnel. A proxy that does not
+  send `X-Forwarded-For`, and Docker setups that hide the client's address, make every
+  client look local; only the key protects the endpoint then.
+- **Every tool call is logged** in Jellyfin's log.
+
+What the assistant reads goes to its provider: folder names, library names and the log.
+Without HTTPS, others in your network could read the key. Assistants that run in the
+provider's cloud cannot connect, because they are not in your network.
+
 ## This should be part of Jellyfin
 
 Moving a server to new paths is a common need, and it should not take a plugin.
@@ -241,7 +285,7 @@ been tested.
 
 ## API
 
-All endpoints need an administrator. A request that is refused returns its reason
+All endpoints need an administrator, except `Mcp`, which has [a key of its own](#ai-assistants-mcp). A request that is refused returns its reason
 as a JSON string: 400 for invalid input, 409 when it does not fit the current
 state (already running, library scan in progress, nothing to cancel or restore).
 A body that does not match the expected fields gets ASP.NET's own 400 or 415
@@ -253,9 +297,13 @@ response, a JSON object.
 | POST | `/BackupMigrator/Start` | Start backup + migration |
 | POST | `/BackupMigrator/Cancel` | Stop the running migration; a backup Jellyfin is creating finishes first |
 | GET | `/BackupMigrator/Status?since=n&runId=id` | State and log lines from index `n`. Pass the last `NextIndex` and `RunId`; when another run has started, the whole log is returned |
-| GET | `/BackupMigrator/Download` | The migrated backup |
+| GET | `/BackupMigrator/Download?id=id` | The migrated backup. With `id`, the `OutputId` from the status, only that one |
 | GET | `/BackupMigrator/RestoreCheck` | Why the migrated backup cannot be restored here (`Problem`), if so; slow for unreachable network shares |
-| POST | `/BackupMigrator/Restore` | Restore the migrated backup here and restart |
+| POST | `/BackupMigrator/Restore?id=id` | Restore the migrated backup here and restart. `id` is required: the `OutputId` from the status |
+| GET | `/BackupMigrator/McpKey` | Until when the MCP key works and whether it may start migrations |
+| POST | `/BackupMigrator/McpKey` | Create a key (`{"AllowStart": false}`); it replaces the old one and is returned only once |
+| DELETE | `/BackupMigrator/McpKey` | Delete the key, which turns the MCP endpoint off |
+| POST | `/BackupMigrator/Mcp` | The MCP endpoint (Streamable HTTP) |
 
 ## Credits
 

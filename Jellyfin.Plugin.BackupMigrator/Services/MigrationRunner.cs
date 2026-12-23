@@ -51,6 +51,12 @@ public sealed class MigrationStatus
     /// <summary>Gets the file name of the migrated backup, once there is one.</summary>
     public string? OutputFile { get; init; }
 
+    /// <summary>Gets the ID of the migrated backup, to restore or download exactly this one.</summary>
+    public string? OutputId { get; init; }
+
+    /// <summary>Gets the mappings that the migrated backup was made with.</summary>
+    public IReadOnlyList<PathMapping>? OutputMappings { get; init; }
+
     /// <summary>Gets the error of a failed run.</summary>
     public string? Error { get; init; }
 }
@@ -69,6 +75,7 @@ public sealed record RunnerError(string Message, bool IsConflict);
 public sealed class MigrationRunner : IMigrationLog
 {
     private const string NoBackup = "There is no migrated backup to restore.";
+    private const int MaxLineLength = 1000;
 
     private readonly IBackupService _backupService;
     private readonly ILibraryManager _libraryManager;
@@ -82,6 +89,7 @@ public sealed class MigrationRunner : IMigrationLog
     private CancellationTokenSource? _cancellation;
     private MigratedBackup? _output;
     private string? _error;
+    private (MigratedBackup Output, Task<string?> Task)? _restoreCheck;
 
     public MigrationRunner(
         IBackupService backupService,
@@ -136,6 +144,8 @@ public sealed class MigrationRunner : IMigrationLog
                 Log = _log.GetRange(since, _log.Count - since),
                 NextIndex = _log.Count,
                 OutputFile = _output is null ? null : Path.GetFileName(_output.Path),
+                OutputId = _output?.Id,
+                OutputMappings = _output?.Mappings,
                 Error = _error,
             };
         }
@@ -145,7 +155,8 @@ public sealed class MigrationRunner : IMigrationLog
     /// Gets the migrated backup of the last successful run, if it still exists. A
     /// cancelled run keeps the one from before.
     /// </summary>
-    public string? GetOutputPath() => GetOutput()?.Path;
+    /// <param name="id">The backup that is wanted; null for any.</param>
+    public string? GetOutputPath(string? id = null) => GetOutput() is { } output && (id is null || id == output.Id) ? output.Path : null;
 
     private MigratedBackup? GetOutput()
     {
@@ -249,10 +260,30 @@ public sealed class MigrationRunner : IMigrationLog
     /// This is not part of the status, because looking for a folder on a network
     /// share that cannot be reached takes many seconds.
     /// </summary>
-    public string? GetRestoreProblem() => GetOutput() is { } output ? output.FindProblemHere(_paths) : NoBackup;
+    /// <param name="joined">Whether a check was already running; its result is returned, so that callers cannot pile up checks.</param>
+    public Task<string?> CheckRestoreAsync(out bool joined)
+    {
+        joined = false;
+        return GetOutput() is { } output ? CheckRestoreAsync(output, out joined) : Task.FromResult<string?>(NoBackup);
+    }
+
+    private Task<string?> CheckRestoreAsync(MigratedBackup output, out bool joined)
+    {
+        lock (_lock)
+        {
+            joined = _restoreCheck is { } running && running.Output == output && !running.Task.IsCompleted;
+            if (!joined)
+            {
+                _restoreCheck = (output, Task.Run(() => output.FindProblemHere(_paths)));
+            }
+
+            return _restoreCheck!.Value.Task;
+        }
+    }
 
     /// <summary>Restores the migrated backup into this server and restarts it.</summary>
-    public RunnerError? RestoreHere()
+    /// <param name="id">The backup that the user was shown. A newer one, perhaps started by an assistant, is not restored in its place.</param>
+    public async Task<RunnerError?> RestoreHereAsync(string? id)
     {
         var output = GetOutput();
         if (output is null)
@@ -260,9 +291,20 @@ public sealed class MigrationRunner : IMigrationLog
             return new(NoBackup, IsConflict: true);
         }
 
-        if (output.FindProblemHere(_paths) is { } problem)
+        if (id != output.Id)
+        {
+            return new("This is not the current migrated backup. Check the backup and its paths on the page, then try again.", IsConflict: true);
+        }
+
+        if (await CheckRestoreAsync(output, out _).ConfigureAwait(false) is { } problem)
         {
             return new(problem, IsConflict: true);
+        }
+
+        // The check can take long enough for another migration to start or finish.
+        if (GetOutput() != output)
+        {
+            return new("Another migration has started since. Check the backup and its paths on the page, then try again.", IsConflict: true);
         }
 
         Info($"Restoring {Path.GetFileName(output.Path)} and restarting the server.");
@@ -275,12 +317,14 @@ public sealed class MigrationRunner : IMigrationLog
 
     public void Info(string message)
     {
+        message = ToLine(message);
         _logger.LogInformation("{Message}", message);
         Append(message);
     }
 
     public void Warn(string message)
     {
+        message = ToLine(message);
         _logger.LogWarning("{Message}", message);
         Append("Warning: " + message);
     }
@@ -321,8 +365,8 @@ public sealed class MigrationRunner : IMigrationLog
         catch (Exception e)
         {
             _logger.LogError(e, "Backup migration failed");
-            Append("Migration failed: " + e.Message);
-            error = e.Message;
+            error = ToLine(e.Message);
+            Append("Migration failed: " + error);
             state = "Failed";
         }
 
@@ -380,6 +424,14 @@ public sealed class MigrationRunner : IMigrationLog
     }
 
     private static string NewRunId() => Guid.NewGuid().ToString("N");
+
+    // Messages can hold text from the database that any user of the server wrote. It
+    // must not add lines of its own, which an administrator or an assistant would trust.
+    private static string ToLine(string message)
+    {
+        var line = string.Concat(message.Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c));
+        return line.Length <= MaxLineLength ? line : line[..MaxLineLength] + "…";
+    }
 
     private void Append(string line)
     {

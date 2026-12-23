@@ -84,6 +84,8 @@
                     <div id="bmResult" style="display: none;">
                         <p>Migrated backup: <strong id="bmOutputFile"></strong> (in the folder <em>migrated</em> inside Jellyfin's backup folder).
                             Dashboard → Backups lists only the original, so that the migrated one is not restored here by mistake.</p>
+                        <p style="margin-bottom: 0;">It was made with these paths. Check them before you restore it, above all if an AI assistant started the migration:</p>
+                        <pre id="bmOutputMappings" style="max-height: 16em; overflow: auto; white-space: pre-wrap; margin-top: 0.5em;"></pre>
                         <!-- Without a target, the web client opens the link as one of its own pages. -->
                         <a is="emby-linkbutton" id="bmDownload" class="raised button-alt block emby-button" href="#" target="_blank" rel="noopener">
                             <span>Download migrated backup</span>
@@ -92,6 +94,30 @@
                             <span>Restore into this server</span>
                         </button>
                         <p id="bmRestoreProblem" style="display: none;"></p>
+                    </div>
+                </div>
+
+                <div style="margin-top: 2em;">
+                    <h3 class="sectionTitle">AI assistant (MCP)</h3>
+                    <p>
+                        An AI assistant in your local network can connect to this plugin and guide you. It needs a key, which works for 7 days
+                        and only for this plugin. It can read folder names, library names and the log above, and its provider receives them too.
+                        It can never restore or download a backup.
+                    </p>
+                    <p id="bmMcpState"></p>
+                    <div class="checkboxContainer">
+                        <label><input is="emby-checkbox" type="checkbox" id="bmMcpAllowStart"><span>The new key may also start and cancel migrations</span></label>
+                    </div>
+                    <button is="emby-button" type="button" id="bmMcpCreate" class="raised button-alt">
+                        <span>Create key</span>
+                    </button>
+                    <button is="emby-button" type="button" id="bmMcpDelete" class="raised button-alt" style="display: none;">
+                        <span>Delete key</span>
+                    </button>
+                    <div id="bmMcpNew" style="display: none;">
+                        <p>Add this to the MCP settings of your assistant. <strong>The key is shown only once.</strong> Keep it secret, and do not paste it into a chat.</p>
+                        <pre id="bmMcpConfig" style="overflow: auto; white-space: pre-wrap; word-break: break-all; user-select: all;"></pre>
+                        <p id="bmMcpInsecure" style="display: none;">This address does not use HTTPS, so others in your network could read the key.</p>
                     </div>
                 </div>
             </div>
@@ -105,6 +131,9 @@
                 let runId = null;
                 let pollTimer = null;
                 let restoreCheck = 0;
+
+                // The migrated backup on the page; only this one may be restored.
+                let shown = null;
 
                 function addRow(from, to, label) {
                     const row = document.createElement('div');
@@ -296,11 +325,14 @@
                     page.querySelector('#bmResult').style.display = done ? '' : 'none';
                     if (done) {
                         checkRestore();
+                        shown = { id: status.OutputId, file: status.OutputFile };
                         page.querySelector('#bmOutputFile').textContent = status.OutputFile;
+                        page.querySelector('#bmOutputMappings').textContent =
+                            (status.OutputMappings || []).map(m => m.From + '  →  ' + m.To).join('\n') || '(no path changes)';
                         page.querySelector('#bmDownload').href =
                             // A plain link cannot send the auth header; "api_key" only works
                             // with legacy authorization enabled, "ApiKey" always does.
-                            ApiClient.getUrl('BackupMigrator/Download', { ApiKey: ApiClient.accessToken() });
+                            ApiClient.getUrl('BackupMigrator/Download', { id: status.OutputId, ApiKey: ApiClient.accessToken() });
                     }
                     const running = status.State === 'Running';
                     page.querySelector('#bmStart').disabled = running;
@@ -416,21 +448,94 @@
                 }
 
                 async function restore() {
+                    const backup = shown;
                     const ok = await confirmAsync(
-                        'This replaces the database and settings of this server with the migrated backup and restarts it. The original backup stays in the backup folder. Continue?',
+                        'This replaces the database and settings of this server with the migrated backup ' + backup.file + ' and restarts it. The original backup stays in the backup folder. Continue?',
                         'Restore into this server');
                     if (!ok) {
                         return;
                     }
 
                     try {
-                        await ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('BackupMigrator/Restore') });
+                        await ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('BackupMigrator/Restore', { id: backup.id }) });
                         Dashboard.alert('The server is restarting to restore the migrated backup.');
                     } catch (e) {
                         Dashboard.alert(await errorText(e, 'The restore could not be started.'));
+
+                        // Another backup may have replaced the one shown.
+                        await poll();
                     }
                 }
 
+                const mcpKeyUrl = () => ApiClient.getUrl('BackupMigrator/McpKey');
+
+                function hideMcpKey() {
+                    page.querySelector('#bmMcpNew').style.display = 'none';
+                    page.querySelector('#bmMcpConfig').textContent = '';
+                }
+
+                function showMcpInfo(info) {
+                    page.querySelector('#bmMcpState').textContent = info.Expires
+                        ? 'On. The key works until ' + new Date(info.Expires).toLocaleString()
+                            + (info.AllowStart ? ' and may start and cancel migrations.' : ' and may only read.')
+                        : info.DeletionNotSaved
+                            ? 'Off, but the deletion could not be saved: the key will work again after a restart. Check that Jellyfin can write its plugin settings, then delete the key again.'
+                            : 'Off. There is no valid key.';
+                    page.querySelector('#bmMcpDelete').style.display = info.Expires || info.DeletionNotSaved ? '' : 'none';
+                    page.querySelector('#bmMcpCreate span').textContent = info.Expires ? 'Replace key' : 'Create key';
+                }
+
+                async function loadMcpInfo() {
+                    hideMcpKey();
+                    showMcpInfo(await ApiClient.getJSON(mcpKeyUrl()));
+                }
+
+                async function refreshMcpInfo() {
+                    try {
+                        await loadMcpInfo();
+                    } catch (e) {
+                        page.querySelector('#bmMcpState').textContent = 'The state of the key could not be loaded.';
+                    }
+                }
+
+                async function createMcpKey() {
+                    try {
+                        const created = await ApiClient.ajax({
+                            type: 'POST',
+                            url: mcpKeyUrl(),
+                            data: JSON.stringify({ AllowStart: page.querySelector('#bmMcpAllowStart').checked }),
+                            contentType: 'application/json',
+                            dataType: 'json'
+                        });
+                        const url = ApiClient.getUrl('BackupMigrator/Mcp');
+                        page.querySelector('#bmMcpConfig').textContent = JSON.stringify({
+                            mcpServers: {
+                                'jellyfin-backup-migrator': {
+                                    type: 'http',
+                                    url: url,
+                                    headers: { Authorization: 'Bearer ' + created.Key }
+                                }
+                            }
+                        }, null, 2);
+                        page.querySelector('#bmMcpInsecure').style.display = url.startsWith('https:') ? 'none' : '';
+                        page.querySelector('#bmMcpNew').style.display = '';
+                        showMcpInfo(created);
+                    } catch (e) {
+                        Dashboard.alert(await errorText(e, 'The key could not be created.'));
+                    }
+                }
+
+                async function deleteMcpKey() {
+                    try {
+                        await ApiClient.ajax({ type: 'DELETE', url: mcpKeyUrl() });
+                    } catch (e) {
+                        Dashboard.alert(await errorText(e, 'The key could not be deleted.'));
+                    }
+                    await refreshMcpInfo();
+                }
+
+                page.querySelector('#bmMcpCreate').addEventListener('click', createMcpKey);
+                page.querySelector('#bmMcpDelete').addEventListener('click', deleteMcpKey);
                 page.querySelector('#bmAddRow').addEventListener('click', () => addRow('', ''));
                 page.querySelector('#bmSeparator').addEventListener('change', () => {
                     updateFollowers();
@@ -453,8 +558,14 @@
                     } finally {
                         Dashboard.hideLoadingMsg();
                     }
+
+                    // Last, so that a failure here does not hide the progress of a migration.
+                    await refreshMcpInfo();
                 });
-                page.addEventListener('pagehide', stopPolling);
+                page.addEventListener('pagehide', () => {
+                    stopPolling();
+                    hideMcpKey();
+                });
             })();
         </script>
     </div>

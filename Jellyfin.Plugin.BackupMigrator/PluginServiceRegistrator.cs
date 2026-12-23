@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.BackupMigrator.Mcp;
 using Jellyfin.Plugin.BackupMigrator.Migration;
 using Jellyfin.Plugin.BackupMigrator.Services;
 using MediaBrowser.Common.Configuration;
@@ -14,6 +15,10 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
         serviceCollection.AddSingleton<MigrationRunner>();
+        serviceCollection.AddSingleton<SuggestionProvider>();
+        serviceCollection.AddSingleton(_ => new McpAccess());
+        serviceCollection.AddSingleton<McpTools>();
+        serviceCollection.AddSingleton<McpServer>();
         serviceCollection.AddHostedService<WorkFolderCleanup>();
 
         // Jellyfin restores a backup right after this, before any service starts.
