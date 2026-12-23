@@ -23,7 +23,7 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
 
     public override string Name => "Backup Migrator";
 
-    public override Guid Id => Guid.Parse("3c1d85ae-c868-43ec-b655-817ffa440cf7");
+    public override Guid Id => Guid.Parse("533baf4c-201b-4336-98e4-22a11d9b519f");
 
     public override string Description => "Rewrites paths and item IDs in a full system backup so it can be restored at new paths.";
 
