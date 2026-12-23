@@ -9,6 +9,12 @@ backup to restore — on another machine, or into this server.
 > settings, and restoring a migrated backup replaces the ones in use. Keep the
 > original, unmigrated backup, and a copy of it outside this server, until you
 > have checked that everything works after the move.
+>
+> **Use the same Jellyfin version on both servers.** Update before or after the
+> move, not during it.
+>
+> **If you do not understand the settings, do not use this plugin.** Wrong paths
+> give you a backup that does not work.
 
 ## What it changes
 
@@ -56,6 +62,21 @@ directory) has a mapping of its own.
   without their favourites.
 
 ## Using it
+
+Want an AI assistant to guide you? Give it the file [AI-GUIDE.md](AI-GUIDE.md) with
+this prompt:
+
+```text
+Follow the attached guide and help me move my Jellyfin server with the
+Backup Migrator plugin.
+
+Go one step at a time and wait for my answer before the next step.
+Ask me if you need to know something. Do not guess paths or versions.
+Start with the questions from step 1.
+```
+
+Assistants make mistakes, so check every path yourself. Remove passwords and keys
+before you paste a compose file or a log.
 
 1. Install the plugin and open **Dashboard → Plugins → Backup Migrator**.
 2. The table lists the server's data, config, cache and log directories, every
@@ -136,6 +157,7 @@ response, a JSON object.
 | POST | `/BackupMigrator/Cancel` | Stop the running migration; a backup Jellyfin is creating finishes first |
 | GET | `/BackupMigrator/Status?since=n&runId=id` | State and log lines from index `n`. Pass the last `NextIndex` and `RunId`; when another run has started, the whole log is returned |
 | GET | `/BackupMigrator/Download` | The migrated backup |
+| GET | `/BackupMigrator/RestoreCheck` | Why the migrated backup cannot be restored here (`Problem`), if so; slow for unreachable network shares |
 | POST | `/BackupMigrator/Restore` | Restore the migrated backup here and restart |
 
 ## License

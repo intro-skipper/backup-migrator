@@ -9,6 +9,14 @@
         <div data-role="content">
             <div class="content-primary">
                 <h2 class="sectionTitle">Backup Migrator</h2>
+                <div style="border-left: 4px solid #f2b01e; padding: 0.1em 1em; margin: 1em 0;">
+                    <p><strong>Warning: use this plugin at your own risk.</strong></p>
+                    <ul>
+                        <li><strong>Use the same Jellyfin version on both servers.</strong> Update before or after the move, not during it.</li>
+                        <li><strong>If you do not understand the settings, do not use this plugin.</strong> Wrong paths give you a backup that does not work.</li>
+                        <li>Keep the original backup, and a copy of it outside this server, until you have checked that everything works.</li>
+                    </ul>
+                </div>
                 <p>
                     Creates a full system backup and turns it into one for new paths: every stored path is rewritten,
                     item IDs derived from paths are recomputed, and metadata folders named after them are renamed.
