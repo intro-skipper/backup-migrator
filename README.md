@@ -94,11 +94,17 @@ directory) has a mapping of its own.
 
 ## Installing
 
-Only the server you move away from needs the plugin. There is no release yet, so
-build it yourself with the .NET 10 SDK and copy one file:
+Only the server you move away from needs the plugin. There is no release yet, so you
+copy one file by hand:
 
-1. Run `dotnet build -c Release` in this repository. The result is
-   `Jellyfin.Plugin.BackupMigrator/bin/Release/net10.0/Jellyfin.Plugin.BackupMigrator.dll`.
+1. Get `Jellyfin.Plugin.BackupMigrator.dll`, in one of two ways:
+   - **Download it.** Sign in to GitHub, open the
+     [builds of the main branch](https://github.com/intro-skipper/backup-migrator/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess),
+     click the newest one, and download `Jellyfin.Plugin.BackupMigrator` under
+     *Artifacts*. Unpack the zip file. GitHub deletes these files after a while.
+   - **Build it.** With the .NET 10 SDK, run `dotnet build -c Release` in this
+     repository. The file is then in
+     `Jellyfin.Plugin.BackupMigrator/bin/Release/net10.0`.
 2. Create the folder `plugins/BackupMigrator` inside Jellyfin's data directory
    (`JELLYFIN_DATA_DIR` in the table below) and copy the file into it. The user that
    Jellyfin runs as needs write access to the folder.
@@ -164,13 +170,20 @@ before you paste a compose file or a log.
    The Dashboard does not list it, so that nobody restores it into the old server
    by mistake.
 4. Then either
-   - **Download migrated backup**, start the new Jellyfin once (a restore into a
-     server that never started fails: its database has no tables yet), stop it
-     and run it with `--restore-archive /path/to/…-migrated.zip`. The
-     linuxserver.io image takes no Jellyfin options: finish the setup wizard
-     there, copy the file into the backup folder and restore it under
-     Dashboard → Backups. A new server has no backup folder yet, so create it
-     first (`jellyfin` is the container's name here):
+   - **Download migrated backup** and restore it on the new server.
+
+     *Official Docker image:* start the new Jellyfin once (a restore into a server
+     that never started fails: its database has no tables yet), stop it and run it
+     with `--restore-archive /path/to/…-migrated.zip`. Remove the option afterwards.
+
+     *Every other install:* finish the setup wizard, copy the file into the folder
+     `data/backups` inside Jellyfin's data directory and restore it under
+     Dashboard → Backups. A new server does not have that folder yet, so create it.
+     The user that Jellyfin runs as must be able to read the file. Do not start
+     Jellyfin by hand with `--restore-archive` there: without the service's own
+     settings it uses another data directory and restores into that one.
+
+     For the linuxserver.io image (`jellyfin` is the container's name here):
 
      ```
      docker exec jellyfin mkdir -p /config/data/data/backups
@@ -192,12 +205,14 @@ before you paste a compose file or a log.
 
      In the linuxserver.io image the folder must belong to the user `abc` again.
      Otherwise Intro Skipper cannot write to its databases ("attempt to write a
-     readonly database"). With your copy in the current folder and a container
-     named `jellyfin`:
+     readonly database"). Remove the old folder first: a leftover `-wal` file in it
+     would damage the databases you copy back. With your copy in the current folder
+     and a container named `jellyfin`:
 
      ```
      docker stop jellyfin
-     docker cp introskipper/. jellyfin:/config/data/data/introskipper/
+     docker run --rm --volumes-from jellyfin --entrypoint rm lscr.io/linuxserver/jellyfin -r /config/data/data/introskipper
+     docker cp introskipper jellyfin:/config/data/data/
      docker start jellyfin
      docker exec jellyfin chown -R abc:abc /config/data/data/introskipper
      docker restart jellyfin

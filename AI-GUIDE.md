@@ -3,6 +3,7 @@
 You are helping someone move a Jellyfin server with the Backup Migrator plugin.
 This file tells you how. The user clicks and runs things; you ask, explain and
 check. For details, see the [README](README.md) and the [test report](TESTING.md).
+The project page is <https://github.com/intro-skipper/backup-migrator>.
 
 ## Rules
 
@@ -42,7 +43,14 @@ Then repeat the plan as a table, old path → new path, and have it confirmed.
 - **Install the plugin** on the old server, if Dashboard → Plugins does not list
   Backup Migrator. The new server does not need it. Follow
   [Installing](README.md#installing) in the README; if you cannot open it, ask the user
-  to paste that section. Do not send them to any other download.
+  to paste that section. Users who do not program should take the finished file from
+  GitHub, as described there, instead of building it. Do not send them to any other
+  download.
+- **New server with Docker:** use an image tag for the old server's exact version.
+  `latest` can be a newer one.
+- **Both servers on one machine:** they cannot use the same port (8096 by default) at
+  the same time. After the backup is made and downloaded, stop the old server before
+  you start the new one. Do not uninstall it.
 - **Media files:** the plugin does not move them.
   - *Another server:* copy them to the new machine at any time before the restore, and
     keep their modification dates.
@@ -70,8 +78,8 @@ Dashboard → Plugins → Backup Migrator.
 | Target install | Pick the new server's install type. It fills in the four server directories and the path style. Choose *Custom* for new folders on the same server. |
 | New path | Change it for every folder that moves; leave the others as they are. Write it as the **new** server sees it. |
 | Path style on the target | `/` for Linux, Docker and macOS; `\` for Windows. |
-| Reset transcoding settings | On for another machine. Off on the same server. |
-| Reset network settings | On if the port, addresses, proxies or certificate differ on the new machine. |
+| Reset transcoding settings | On for another machine or another install type. Off if only folders change. |
+| Reset network settings | On if the port, addresses, proxies or certificate differ on the new server. |
 | Metadata, subtitles, trickplay | Leave on. If one is off, those files no longer fit once item IDs change. |
 | Intro Skipper data | Leave on. It only appears if both Intro Skipper databases exist. |
 
@@ -104,18 +112,27 @@ anything private first.
 
 ## Step 5: Restore
 
+Another install type on the same machine, such as from Windows to Docker, counts as
+another server.
+
 ### Another server
 
 1. **Download migrated backup** and copy the file to the new machine.
 2. Start the new Jellyfin once. A server that never started cannot restore.
-3. Check that the media folders exist there under the new paths.
-4. Restore:
-   - **Windows, Debian/Ubuntu, official Docker image:** stop Jellyfin, then start it
-     once with the option `--restore-archive <path to the …-migrated.zip>`. With
-     Docker, the option goes after the image name and the path is the one inside
-     the container. Remove the option afterwards, or every start restores again.
+3. Check that Jellyfin can read the media folders under the new paths, not only that
+   they exist. List each one as the user that Jellyfin runs as (`jellyfin` and
+   `/srv/movies` are examples):
 
-     With Docker Compose and the official image: put the file into the folder that is
+   - Debian/Ubuntu: `sudo -u jellyfin ls /srv/movies`
+   - official Docker image: `docker exec jellyfin ls /media/movies`
+   - linuxserver.io image: `docker exec -u abc jellyfin ls /data/movies`
+4. Restore:
+   - **Official Docker image:** stop Jellyfin, then start it once with the option
+     `--restore-archive <path to the …-migrated.zip>`. The option goes after the image
+     name and the path is the one inside the container. Remove the option afterwards,
+     or every start restores again.
+
+     With Docker Compose: put the file into the folder that is
      mounted as `/config`, run `docker compose down`, and add this line below `image:`:
 
      ```
@@ -125,9 +142,14 @@ anything private first.
      Run `docker compose up -d`. When the login page loads and
      `docker compose logs` shows no restore error, remove the line and run
      `docker compose up -d` again.
-   - **linuxserver.io image:** it takes no such option. Finish the setup wizard,
-     copy the file into the backup folder, then restore it under
-     Dashboard → Backups. Replace `jellyfin` with the container's name:
+   - **Windows, Debian/Ubuntu, linuxserver.io image:** finish the setup wizard, create
+     the folder `data/backups` inside Jellyfin's data directory if it is missing, copy
+     the file into it, then restore it under Dashboard → Backups. The user that Jellyfin
+     runs as must be able to read the file. Never start Jellyfin by hand with
+     `--restore-archive` there: it would use another data directory and restore into
+     that one.
+
+     For the linuxserver.io image, with the container's name instead of `jellyfin`:
 
      ```
      docker exec jellyfin mkdir -p /config/data/data/backups
@@ -180,11 +202,14 @@ all media must be on the new one, and the original backup must be stored elsewhe
   original backup, the one without `-migrated`, under Dashboard → Backups. With Intro Skipper, stop the
   server afterwards and put the copied `introskipper` folder back. In the
   linuxserver.io image it must belong to the user `abc`, or Intro Skipper fails with
-  "attempt to write a readonly database" (`jellyfin` is the container's name):
+  "attempt to write a readonly database". Always remove the old folder before copying:
+  a leftover `-wal` file in it would damage the databases (`jellyfin` is the
+  container's name):
 
   ```
   docker stop jellyfin
-  docker cp introskipper/. jellyfin:/config/data/data/introskipper/
+  docker run --rm --volumes-from jellyfin --entrypoint rm lscr.io/linuxserver/jellyfin -r /config/data/data/introskipper
+  docker cp introskipper jellyfin:/config/data/data/
   docker start jellyfin
   docker exec jellyfin chown -R abc:abc /config/data/data/introskipper
   docker restart jellyfin
