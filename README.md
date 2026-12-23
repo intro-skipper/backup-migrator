@@ -4,6 +4,9 @@ Moves a running Jellyfin server to new media or data paths. The plugin creates a
 full system backup, rewrites it for the new paths and leaves you a migrated
 backup to restore — on another machine, or into this server.
 
+**This is a proof of concept.** It shows that such a move can work; ideally it
+[would be part of Jellyfin](#this-should-be-part-of-jellyfin).
+
 > [!WARNING]
 > **Use this plugin at your own risk.** It rewrites your server's database and
 > settings, and restoring a migrated backup replaces the ones in use. Keep the
@@ -127,6 +130,14 @@ before you paste a compose file or a log.
      original backup does not contain it: to undo the move, restore the original
      backup, stop the server, and replace the folder with your copy. Otherwise its
      data keeps the new item IDs, and Intro Skipper deletes it when it cleans up.
+
+## This should be part of Jellyfin
+
+Moving a server to new paths is a common need, and it should not take a plugin.
+Ideally Jellyfin would do this itself: its own restore would ask for the new paths
+and update the item IDs. The best place might even be the setup wizard, where a new
+server could offer "Restore from a backup" and ask where each library is now. This
+plugin is a proof of concept for that.
 
 ## Building
 
