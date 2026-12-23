@@ -257,6 +257,19 @@ How it is protected:
   client look local; only the key protects the endpoint then.
 - **Every tool call is logged** in Jellyfin's log.
 
+**Over Tailscale**, or another VPN whose addresses Jellyfin does not count as local, the
+endpoint answers 403 until you allow your computer:
+
+1. Find its VPN address, for Tailscale with `tailscale ip -4`. Jellyfin's log also shows it,
+   after `MCP: refused a request from outside the local network`.
+2. Add it under Dashboard → Networking → LAN networks, for example `100.101.102.103/32`.
+   If the field was empty, also add the networks that were local by default, because your
+   entries replace them: `127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16`, and any
+   IPv6 networks you use.
+3. Save, and restart Jellyfin if the endpoint still answers 403.
+
+Jellyfin then treats that computer as local everywhere, for example for bitrate limits.
+
 What the assistant reads goes to its provider: folder names, library names and the log.
 Without HTTPS, others in your network could read the key. Assistants that run in the
 provider's cloud cannot connect, because they are not in your network.

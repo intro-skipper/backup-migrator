@@ -48,18 +48,34 @@ public class McpController : ControllerBase
         // DNS rebinding, where the origin looks like this server.
         if (Request.Headers.ContainsKey("Origin"))
         {
-            return StatusCode(StatusCodes.Status403Forbidden);
+            return ToResult(McpServer.Forbidden("Requests from browsers are not allowed."));
         }
 
-        // Jellyfin removes these headers when they come from a known proxy. If one is
-        // left, the address is the proxy's, and the client can be anywhere.
+        // Jellyfin never reads this header, not even from a known proxy, so the client
+        // can be anywhere.
         var address = HttpContext.GetNormalizedRemoteIP();
-        if (Request.Headers.ContainsKey("X-Forwarded-For")
-            || Request.Headers.ContainsKey("Forwarded")
-            || !_network.IsInLocalNetwork(address))
+        if (Request.Headers.ContainsKey("Forwarded"))
         {
-            _logger.LogWarning("MCP: refused a request from outside the local network or through an unknown proxy ({Address})", address);
-            return StatusCode(StatusCodes.Status403Forbidden);
+            _logger.LogWarning("MCP: refused a request with a Forwarded header ({Address})", address);
+            return ToResult(McpServer.Forbidden(
+                "The request came through a reverse proxy that sends the Forwarded header, which Jellyfin does not support. Make the proxy send X-Forwarded-For instead, or connect to Jellyfin directly."));
+        }
+
+        // Jellyfin removes this header when it comes from a known proxy. If it is left,
+        // the address is the proxy's, and the client can be anywhere.
+        if (Request.Headers.ContainsKey("X-Forwarded-For"))
+        {
+            _logger.LogWarning("MCP: refused a request through an unknown proxy ({Address})", address);
+            return ToResult(McpServer.Forbidden(
+                "The request came through a reverse proxy that Jellyfin does not know. Add the proxy under Dashboard > Networking > Known proxies and restart Jellyfin, or connect to Jellyfin directly. Jellyfin's log has the address."));
+        }
+
+        // The address stays in the log: behind a proxy it could be an internal one.
+        if (!_network.IsInLocalNetwork(address))
+        {
+            _logger.LogWarning("MCP: refused a request from outside the local network ({Address})", address);
+            return ToResult(McpServer.Forbidden(
+                "Jellyfin does not count this client's address as local. VPN addresses, such as Tailscale's, must be added under Dashboard > Networking > LAN networks. If that field is empty, also add your home network, because entries there replace the default private networks. Jellyfin's log has the address."));
         }
 
         if (_access.Authenticate(Request.Headers.Authorization) is not { } key)
@@ -95,7 +111,11 @@ public class McpController : ControllerBase
             return StatusCode(e.StatusCode);
         }
 
-        return response.Body is null
+        return ToResult(response);
+    }
+
+    private ActionResult ToResult(McpResponse response)
+        => response.Body is null
             ? StatusCode(response.StatusCode)
             : new ContentResult
             {
@@ -103,5 +123,4 @@ public class McpController : ControllerBase
                 ContentType = MediaTypeNames.Application.Json,
                 Content = response.Body.ToJsonString(),
             };
-    }
 }

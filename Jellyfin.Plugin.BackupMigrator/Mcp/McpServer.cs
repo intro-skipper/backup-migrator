@@ -46,6 +46,9 @@ public sealed class McpServer
     /// <summary>Returns the response to a body that is not JSON.</summary>
     public static McpResponse NotJson() => Error(StatusCodes.Status400BadRequest, null, ParseError, "The body is not valid JSON.");
 
+    /// <summary>Returns the response to a request that is refused before its body is read.</summary>
+    public static McpResponse Forbidden(string reason) => Error(StatusCodes.Status403Forbidden, null, InvalidRequest, reason);
+
     /// <summary>Answers one message.</summary>
     /// <param name="message">The JSON-RPC message.</param>
     /// <param name="headers">The HTTP headers.</param>

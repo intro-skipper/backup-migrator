@@ -112,6 +112,7 @@ public class McpTests
     [InlineData("origin", 403)]
     [InlineData("remote", 403)]
     [InlineData("proxy", 403)]
+    [InlineData("forwarded", 403)]
     [InlineData("text", 415)]
     [InlineData("not json", 400)]
     [InlineData("duplicate", 400)]
@@ -132,6 +133,7 @@ public class McpTests
             case "wrong key": context.Request.Headers.Authorization = "Bearer bmcp_x"; break;
             case "origin": context.Request.Headers.Origin = "http://localhost:8096"; break;
             case "proxy": context.Request.Headers["X-Forwarded-For"] = "192.168.1.2"; break;
+            case "forwarded": context.Request.Headers["Forwarded"] = "for=192.168.1.2"; break;
             case "text": context.Request.ContentType = "text/plain"; break;
         }
 
@@ -140,6 +142,20 @@ public class McpTests
         if (request == "ok")
         {
             Assert.Equal("""{"jsonrpc":"2.0","id":1,"result":{}}""", body);
+        }
+
+        // The client shows the body, so the user learns what to change.
+        var reason = request switch
+        {
+            "origin" => "browsers",
+            "proxy" => "restart Jellyfin",
+            "forwarded" => "X-Forwarded-For instead",
+            "remote" => "replace the default",
+            _ => null,
+        };
+        if (reason is not null)
+        {
+            Assert.Contains(reason, (string)JsonNode.Parse(body!)!["error"]!["message"]!, StringComparison.Ordinal);
         }
     }
 
