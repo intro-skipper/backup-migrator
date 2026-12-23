@@ -19,6 +19,31 @@ backup to restore — on another machine, or into this server.
 > **If you do not understand the settings, do not use this plugin.** Wrong paths
 > give you a backup that does not work.
 
+## Why it is needed
+
+Jellyfin can back up and restore a server, but only to the same paths. Its backup
+holds the full path of every media file, and a restore puts them back unchanged. If
+the files are somewhere else on the new server, for example `/media/movies` instead
+of `D:\Movies`, Jellyfin cannot find them.
+
+Changing the library folders by hand does not solve this. Jellyfin calculates the ID
+of a film or episode from its path, so a new path means a new ID. The next scan then
+removes the old items and adds the same files as new ones. What was stored under the
+old ID no longer fits:
+
+- **Watched marks, progress and favourites** come back only for items that Jellyfin
+  recognises by something else, such as a TMDb or IMDb number.
+- **Playlists and collections** can lose their entries, because Jellyfin deletes the
+  links together with the old items.
+- **Images, trickplay images and Intro Skipper data** are stored per ID, unless they
+  are saved next to the media files. They have to be downloaded or created again,
+  which can take days for a large library.
+- **The date added** can change, so old films may show up as new.
+
+Replacing the paths in the database is not enough either, because the IDs would no
+longer match them. This plugin changes both together, so the new server sees the same
+library as before.
+
 ## What it changes
 
 - Every stored path (database export, XML and JSON files in `config`, library `options.xml`
