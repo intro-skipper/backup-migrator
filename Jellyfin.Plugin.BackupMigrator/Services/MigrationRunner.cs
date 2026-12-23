@@ -64,11 +64,12 @@ public sealed record RunnerError(string Message, bool IsConflict);
 
 /// <summary>
 /// Runs one migration at a time in the background: creates a full system
-/// backup, migrates it into a new backup next to it, and can restore that into
-/// this server.
+/// backup, migrates it into a new backup, and can restore that into this server.
 /// </summary>
 public sealed class MigrationRunner : IMigrationLog
 {
+    private const string NoBackup = "There is no migrated backup to restore.";
+
     private readonly IBackupService _backupService;
     private readonly ILibraryManager _libraryManager;
     private readonly IHostApplicationLifetime _lifetime;
@@ -79,7 +80,7 @@ public sealed class MigrationRunner : IMigrationLog
     private string _state = "Idle";
     private string _runId = NewRunId();
     private CancellationTokenSource? _cancellation;
-    private string? _outputPath;
+    private MigratedBackup? _output;
     private string? _error;
 
     public MigrationRunner(
@@ -96,12 +97,14 @@ public sealed class MigrationRunner : IMigrationLog
         _logger = logger;
 
         // Offer the result of a run from before the last restart.
-        var last = Plugin.Instance?.Configuration.LastOutputPath;
-        if (!string.IsNullOrEmpty(last) && File.Exists(last))
+        if (Plugin.Instance?.Configuration is { } config && File.Exists(config.LastOutputPath))
         {
             _state = "Succeeded";
-            _outputPath = last;
-            _log.Add($"Last migrated backup: {last}");
+            _output = new(
+                config.LastOutputPath,
+                config.LastOutputMappings.Select(m => new PathMapping(m.From, m.To)).ToArray(),
+                config.LastOutputSeparator);
+            _log.Add($"Last migrated backup: {_output.Path}");
         }
     }
 
@@ -132,7 +135,7 @@ public sealed class MigrationRunner : IMigrationLog
                 CancelRequested = _state == "Running" && _cancellation is { IsCancellationRequested: true },
                 Log = _log.GetRange(since, _log.Count - since),
                 NextIndex = _log.Count,
-                OutputFile = _outputPath is null ? null : Path.GetFileName(_outputPath),
+                OutputFile = _output is null ? null : Path.GetFileName(_output.Path),
                 Error = _error,
             };
         }
@@ -142,11 +145,13 @@ public sealed class MigrationRunner : IMigrationLog
     /// Gets the migrated backup of the last successful run, if it still exists. A
     /// cancelled run keeps the one from before.
     /// </summary>
-    public string? GetOutputPath()
+    public string? GetOutputPath() => GetOutput()?.Path;
+
+    private MigratedBackup? GetOutput()
     {
         lock (_lock)
         {
-            return _state != "Running" && _outputPath is not null && File.Exists(_outputPath) ? _outputPath : null;
+            return _state != "Running" && _output is not null && File.Exists(_output.Path) ? _output : null;
         }
     }
 
@@ -183,7 +188,7 @@ public sealed class MigrationRunner : IMigrationLog
         }
 
         CancellationToken cancellationToken;
-        string? previousOutput;
+        MigratedBackup? previousOutput;
         lock (_lock)
         {
             if (_state == "Running")
@@ -203,8 +208,8 @@ public sealed class MigrationRunner : IMigrationLog
             _runId = NewRunId();
             _state = "Running";
             _log.Clear();
-            previousOutput = _outputPath;
-            _outputPath = null;
+            previousOutput = _output;
+            _output = null;
             _error = null;
         }
 
@@ -239,17 +244,29 @@ public sealed class MigrationRunner : IMigrationLog
         return null;
     }
 
+    /// <summary>
+    /// Returns why the migrated backup cannot be restored into this server, or null.
+    /// This is not part of the status, because looking for a folder on a network
+    /// share that cannot be reached takes many seconds.
+    /// </summary>
+    public string? GetRestoreProblem() => GetOutput() is { } output ? output.FindProblemHere(_paths) : NoBackup;
+
     /// <summary>Restores the migrated backup into this server and restarts it.</summary>
     public RunnerError? RestoreHere()
     {
-        var output = GetOutputPath();
+        var output = GetOutput();
         if (output is null)
         {
-            return new("There is no migrated backup to restore.", IsConflict: true);
+            return new(NoBackup, IsConflict: true);
         }
 
-        Info($"Restoring {Path.GetFileName(output)} and restarting the server.");
-        _backupService.ScheduleRestoreAndRestartServer(output);
+        if (output.FindProblemHere(_paths) is { } problem)
+        {
+            return new(problem, IsConflict: true);
+        }
+
+        Info($"Restoring {Path.GetFileName(output.Path)} and restarting the server.");
+        _backupService.ScheduleRestoreAndRestartServer(output.Path);
 
         // The folders move now; offering the same mappings again could move them twice.
         SaveSettings(c => c.Mappings = []);
@@ -271,28 +288,34 @@ public sealed class MigrationRunner : IMigrationLog
     private async Task RunAsync(
         MigrationSettings settings,
         MigrationRequest request,
-        string? previousOutput,
+        MigratedBackup? previousOutput,
         CancellationToken cancellationToken)
     {
-        string? output = null;
+        MigratedBackup? output = null;
         string? error = null;
         string state;
         try
         {
-            output = await MigrateAsync(settings, request, cancellationToken).ConfigureAwait(false);
+            var path = await MigrateAsync(settings, request, cancellationToken).ConfigureAwait(false);
+            output = new(path, settings.Mappings, settings.TargetPathSeparator);
             state = "Succeeded";
 
             // Before the cleanup, which can take a while: the server may stop during it.
-            SaveSettings(c => c.LastOutputPath = output);
+            SaveSettings(c =>
+            {
+                c.LastOutputPath = output.Path;
+                c.LastOutputMappings = output.Mappings.Select(m => new SavedMapping { From = m.From, To = m.To }).ToArray();
+                c.LastOutputSeparator = output.Separator;
+            });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             Info("Migration cancelled. A backup that was already created is kept.");
             state = "Cancelled";
-            if (File.Exists(previousOutput))
+            if (previousOutput is not null && File.Exists(previousOutput.Path))
             {
                 output = previousOutput;
-                Info($"The earlier migrated backup is still available: {previousOutput}");
+                Info($"The earlier migrated backup is still available: {previousOutput.Path}");
             }
         }
         catch (Exception e)
@@ -307,7 +330,7 @@ public sealed class MigrationRunner : IMigrationLog
         DeleteWorkDir();
         lock (_lock)
         {
-            _outputPath = output;
+            _output = output;
             _error = error;
             _state = state;
         }
@@ -333,7 +356,9 @@ public sealed class MigrationRunner : IMigrationLog
             throw new IOException(problem);
         }
 
-        var output = Path.Combine(backupDir, Path.GetFileNameWithoutExtension(manifest.Path) + "-migrated.zip");
+        // Jellyfin lists only the backup folder itself, so nobody restores the
+        // migrated backup from there by mistake.
+        var output = Path.Combine(backupDir, "migrated", Path.GetFileNameWithoutExtension(manifest.Path) + "-migrated.zip");
         new MigrationEngine(settings, this).Run(manifest.Path, GetWorkDir(_paths), output, cancellationToken);
         return output;
     }

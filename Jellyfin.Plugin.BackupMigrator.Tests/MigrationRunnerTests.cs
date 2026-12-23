@@ -19,14 +19,18 @@ public class MigrationRunnerTests
     private readonly CancellationTokenSource _stopping = new();
     private readonly MigrationRunner _runner;
     private bool _scanRunning;
+    private bool _restored;
 
     public MigrationRunnerTests()
     {
         _runner = new MigrationRunner(
-            Fake<IBackupService>(("CreateBackupAsync", () => CreateBackup())),
+            Fake<IBackupService>(("CreateBackupAsync", () => CreateBackup()), ("ScheduleRestoreAndRestartServer", () => _restored = true)),
             Fake<ILibraryManager>(("get_IsScanRunning", () => _scanRunning)),
             Fake<IHostApplicationLifetime>(("get_ApplicationStopping", () => _stopping.Token)),
-            Fake<IApplicationPaths>(("get_DataPath", () => _dir)),
+            Fake<IApplicationPaths>(
+                ("get_DataPath", () => _dir),
+                ("get_ProgramDataPath", () => Path.Combine(_dir, "server")),
+                ("get_ConfigurationDirectoryPath", () => Path.Combine(_dir, "server", "config"))),
             NullLogger<MigrationRunner>.Instance);
     }
 
@@ -102,6 +106,54 @@ public class MigrationRunnerTests
         Assert.Equal(Path.GetFileName(earlier), status.OutputFile);
         Assert.Contains(status.Log, l => l.Contains(earlier, StringComparison.Ordinal));
     }
+
+    // "~" is the test's folder, which exists.
+    [Theory]
+    [InlineData("/old", "~", true, null)]
+    [InlineData("~/server", "~/server/", true, null)]
+    // Another install: its data directory exists here, but is not this server's.
+    [InlineData("~/server", "~", true, "data directory")]
+    [InlineData("~/server/config", "~", true, "config directory")]
+    [InlineData("/old", "~/missing", true, "do not exist")]
+    [InlineData("/old", "~", false, "paths")]
+    public async Task RestoresOnlyBackupsForThisServer(string from, string to, bool ownSeparator, string? problem)
+    {
+        string Expand(string p) => p.Replace("~", _dir, StringComparison.Ordinal).Replace('/', Path.DirectorySeparatorChar);
+        var separator = ownSeparator == OperatingSystem.IsWindows() ? "\\" : "/";
+        _backupMayFinish.SetResult();
+        Assert.Null(_runner.Start(new()
+        {
+            Mappings = [new(from.StartsWith('~') ? Expand(from) : from, ownSeparator ? Expand(to) : separator == "/" ? "/x" : @"C:\x")],
+            TargetPathSeparator = separator,
+        }));
+        var status = await Finish();
+        Assert.Equal("Succeeded", status.State);
+
+        // Jellyfin lists every backup in the folder itself.
+        Assert.Equal(["backup.zip"], Directory.GetFiles(_dir, "*.zip").Select(Path.GetFileName));
+        Assert.Equal(Path.Combine(_dir, "migrated", "backup-migrated.zip"), _runner.GetOutputPath());
+
+        var found = _runner.GetRestoreProblem();
+        var refused = _runner.RestoreHere();
+        Assert.Equal(problem is null, _restored);
+        Assert.Equal(found, refused?.Message);
+        if (problem is null)
+        {
+            Assert.Null(refused);
+        }
+        else
+        {
+            Assert.True(refused!.IsConflict);
+            Assert.Contains(problem, refused.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void RefusesABackupWithUnknownTarget()
+        => Assert.Contains(
+            "earlier version",
+            new MigratedBackup("x.zip", [], string.Empty).FindProblemHere(Fake<IApplicationPaths>()),
+            StringComparison.Ordinal);
 
     [Fact]
     public void CancellingWhilePackingLeavesNoPartialBackup()

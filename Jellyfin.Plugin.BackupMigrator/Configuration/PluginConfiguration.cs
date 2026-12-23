@@ -22,6 +22,15 @@ public class PluginConfiguration : BasePluginConfiguration
     /// downloaded or restored after a server restart.
     /// </summary>
     public string LastOutputPath { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the mappings the last migrated backup was made with.</summary>
+    public SavedMapping[] LastOutputMappings { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets the path separator of the last migrated backup's target. It is
+    /// empty for a backup made before this was recorded.
+    /// </summary>
+    public string LastOutputSeparator { get; set; } = string.Empty;
 }
 
 /// <summary>One saved from → to mapping (XML-serialisable).</summary>

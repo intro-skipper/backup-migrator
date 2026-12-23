@@ -75,9 +75,11 @@ directory) has a mapping of its own.
    | `JELLYFIN_CACHE_DIR` | `/cache` | `/config/cache` | `/var/cache/jellyfin` | `C:\ProgramData\Jellyfin\Server\cache` |
    | `JELLYFIN_LOG_DIR` | `/config/log` | `/config/log` | `/var/log/jellyfin` | `C:\ProgramData\Jellyfin\Server\log` |
 3. **Create backup and migrate**. The disk needs room for the unpacked backup and a
-   second zip; this is checked before unpacking. The original backup and
-   `jellyfin-backup-<date>-migrated.zip` both end up in the backup folder (and in
-   Dashboard → Backups).
+   second zip; this is checked before unpacking. The original backup ends up in the
+   backup folder and in Dashboard → Backups. The migrated one,
+   `jellyfin-backup-<date>-migrated.zip`, goes into the folder `migrated` in there.
+   The Dashboard does not list it, so that nobody restores it into the old server
+   by mistake.
 4. Then either
    - **Download migrated backup**, start the new Jellyfin once (a restore into a
      server that never started fails: its database has no tables yet), stop it
@@ -95,7 +97,9 @@ directory) has a mapping of its own.
 
      Or
    - **Restore into this server**: Jellyfin restores the migrated backup and
-     restarts. Only use this with paths that exist on this machine.
+     restarts. This is refused when the backup was made for another server: when its
+     data or config directory or its path style differs from this one's, or a new
+     path does not exist here.
 
      If you use Intro Skipper, stop the server and copy its `introskipper` folder
      (in the `data` folder inside Jellyfin's data directory) before you do this. The

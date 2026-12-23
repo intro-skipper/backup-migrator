@@ -76,7 +76,8 @@
                     </button>
                     <pre id="bmLog" style="max-height: 24em; overflow: auto; white-space: pre-wrap;"></pre>
                     <div id="bmResult" style="display: none;">
-                        <p>Migrated backup: <strong id="bmOutputFile"></strong> (also listed under Dashboard → Backups).</p>
+                        <p>Migrated backup: <strong id="bmOutputFile"></strong> (in the folder <em>migrated</em> inside Jellyfin's backup folder).
+                            Dashboard → Backups lists only the original, so that the migrated one is not restored here by mistake.</p>
                         <!-- Without a target, the web client opens the link as one of its own pages. -->
                         <a is="emby-linkbutton" id="bmDownload" class="raised button-alt block emby-button" href="#" target="_blank" rel="noopener">
                             <span>Download migrated backup</span>
@@ -84,6 +85,7 @@
                         <button is="emby-button" type="button" id="bmRestore" class="raised block">
                             <span>Restore into this server</span>
                         </button>
+                        <p id="bmRestoreProblem" style="display: none;"></p>
                     </div>
                 </div>
             </div>
@@ -96,6 +98,7 @@
                 let logIndex = 0;
                 let runId = null;
                 let pollTimer = null;
+                let restoreCheck = 0;
 
                 function addRow(from, to, label) {
                     const row = document.createElement('div');
@@ -286,6 +289,7 @@
                     const done = status.State !== 'Running' && status.OutputFile;
                     page.querySelector('#bmResult').style.display = done ? '' : 'none';
                     if (done) {
+                        checkRestore();
                         page.querySelector('#bmOutputFile').textContent = status.OutputFile;
                         page.querySelector('#bmDownload').href =
                             // A plain link cannot send the auth header; "api_key" only works
@@ -298,6 +302,29 @@
                     cancelButton.style.display = running ? '' : 'none';
                     cancelButton.disabled = status.CancelRequested;
                     cancelButton.querySelector('span').textContent = status.CancelRequested ? 'Cancelling…' : 'Cancel migration';
+                }
+
+                // Nothing waits for this: a new path on a network share that this
+                // server cannot reach takes many seconds to look up.
+                async function checkRestore() {
+                    const check = ++restoreCheck;
+                    const button = page.querySelector('#bmRestore');
+                    const note = page.querySelector('#bmRestoreProblem');
+                    button.style.display = 'none';
+                    note.style.display = '';
+                    note.textContent = 'Checking whether it can be restored into this server…';
+                    let problem = null;
+                    try {
+                        problem = (await ApiClient.getJSON(ApiClient.getUrl('BackupMigrator/RestoreCheck'))).Problem;
+                    } catch (e) {
+                        // Offer the button; the server checks again before it restores.
+                    }
+                    if (check !== restoreCheck) {
+                        return;
+                    }
+                    button.style.display = problem ? 'none' : '';
+                    note.style.display = problem ? '' : 'none';
+                    note.textContent = problem ? 'It cannot be restored into this server. ' + problem : '';
                 }
 
                 async function poll() {

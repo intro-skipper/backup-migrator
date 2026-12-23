@@ -11,6 +11,10 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Jellyfin.Plugin.BackupMigrator.Api;
 
+/// <summary>Whether the migrated backup can be restored into this server.</summary>
+/// <param name="Problem">Why it cannot, or null.</param>
+public sealed record RestoreCheckDto(string? Problem);
+
 /// <summary>Library folders and saved settings for pre-filling the mapping table.</summary>
 public sealed class SuggestionsDto
 {
@@ -134,6 +138,13 @@ public class BackupMigratorController : ControllerBase
     [ProducesResponseType(StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public ActionResult Cancel() => ToResult(_runner.Cancel());
+
+    /// <summary>
+    /// Returns whether the migrated backup can be restored into this server. This can
+    /// take many seconds when it needs folders on a network share.
+    /// </summary>
+    [HttpGet("RestoreCheck")]
+    public ActionResult<RestoreCheckDto> CheckRestore() => new RestoreCheckDto(_runner.GetRestoreProblem());
 
     /// <summary>Restores the migrated backup into this server and restarts it.</summary>
     [HttpPost("Restore")]
