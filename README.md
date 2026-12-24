@@ -270,6 +270,10 @@ endpoint answers 403 until you allow your computer:
 
 Jellyfin then treats that computer as local everywhere, for example for bitrate limits.
 
+**If Claude Code says to check the token** after an HTTP 403, the key is not the problem: a
+missing, wrong or expired key gets 401. The reason for the 403 is in the plugin's response,
+which Claude Code writes to its debug log (`claude --debug-file <file>`).
+
 What the assistant reads goes to its provider: folder names, library names and the log.
 Without HTTPS, others in your network could read the key. Assistants that run in the
 provider's cloud cannot connect, because they are not in your network.

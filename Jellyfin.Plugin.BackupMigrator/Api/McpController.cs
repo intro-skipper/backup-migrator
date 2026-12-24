@@ -1,4 +1,5 @@
 using System.Net.Mime;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Jellyfin.Plugin.BackupMigrator.Mcp;
 using MediaBrowser.Common.Extensions;
@@ -23,6 +24,10 @@ public class McpController : ControllerBase
     private const int MaxBodySize = 64 * 1024;
 
     private static readonly JsonDocumentOptions _strict = new() { AllowDuplicateProperties = false };
+
+    // Some clients show the response as it is, so characters such as > and ' stay readable.
+    // The response is never put into HTML.
+    private static readonly JsonSerializerOptions _readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly McpServer _server;
     private readonly McpAccess _access;
@@ -121,6 +126,6 @@ public class McpController : ControllerBase
             {
                 StatusCode = response.StatusCode,
                 ContentType = MediaTypeNames.Application.Json,
-                Content = response.Body.ToJsonString(),
+                Content = response.Body.ToJsonString(_readable),
             };
 }

@@ -155,6 +155,7 @@ public class McpTests
         };
         if (reason is not null)
         {
+            Assert.DoesNotContain("\\u", body, StringComparison.Ordinal);
             Assert.Contains(reason, (string)JsonNode.Parse(body!)!["error"]!["message"]!, StringComparison.Ordinal);
         }
     }
