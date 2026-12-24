@@ -1,7 +1,7 @@
 ---
 name: "Backup Migrator"
 guid: "533baf4c-201b-4336-98e4-22a11d9b519f"
-version: "0.1.2.0"
+version: "0.1.3.0"
 targetAbi: "12.4.0.0"
 framework: "net10.0"
 overview: "Move a Jellyfin server to new media or data paths"
@@ -14,4 +14,4 @@ owner: "intro-skipper"
 artifacts:
   - "Jellyfin.Plugin.BackupMigrator.dll"
 changelog: >
-  AI assistants can help through an optional, secured MCP endpoint. Restoring accepts only the backup shown on the page.
+  When the MCP endpoint refuses a connection, for example over Tailscale, it now says why and which setting to change.
